@@ -1762,6 +1762,22 @@ void OmniAI::logTruth()
 			  << " " << best->visitablePos().toString();
 		// After the best-hero block so the parsers' "maxL=N best=" shape holds.
 		o << " manned=" << manned;
+		// The best hero's class and secondary skills (October 15th, logging only):
+		// the per-level gap's next read (PREREG-HQ.md reading 2) had no log of them.
+		if(best)
+		{
+			o << " cls=" << HeroClassID::encode(best->getHeroClassID().getNum()) << " sk=";
+			bool any = false;
+			for(const auto & sk : best->secSkills)
+			{
+				if(sk.first.getNum() < 0 || sk.second == 0)
+					continue;
+				o << (any ? "," : "") << SecondarySkill::encode(sk.first.getNum()) << ":" << int(sk.second);
+				any = true;
+			}
+			if(!any)
+				o << "-";
+		}
 		// Rare stocks (October 13th, sw_SP's build; logging only): the
 		// rare-resource inflow could not be read from any earlier log.
 		o << " rare=" << ps.resources[EGameResID::MERCURY] << "/" << ps.resources[EGameResID::SULFUR]
@@ -10847,11 +10863,20 @@ void OmniAI::heroGotLevel(const CGHeroInstance *hero, PrimarySkill pskill,
 			pick = known[CRandomGenerator::getDefault().nextInt((int)known.size() - 1)];
 	}
 	const std::string name = hero ? hero->getNameTranslated() : "hero";
-	executeAsync("heroGotLevel", [this, queryID, pick, name, n = skills.size()]
+	// Name the skills (October 15th, logging only).
+	std::string offered, taken = "-";
+	for(int i = 0; i < int(skills.size()); ++i)
+	{
+		const std::string id = SecondarySkill::encode(skills[i].getNum());
+		offered += (i ? "," : "") + id;
+		if(i == pick)
+			taken = id;
+	}
+	executeAsync("heroGotLevel", [this, queryID, pick, name, n = skills.size(), offered, taken]
 	{
 		decisionLog_->detail(
 			name + " levelled up, chose skill option " + std::to_string(pick)
-			+ " of " + std::to_string(n));
+			+ " of " + std::to_string(n) + " (" + taken + "; offered " + offered + ")");
 		answerQuery(queryID, pick);
 	});
 }
