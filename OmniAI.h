@@ -740,6 +740,11 @@ private:
 	/// True when this hero carries a movable artifact (worn or in the pack)
 	/// other than its spellbook and war machines - cargo for the field hero.
 	bool carriesArtifacts(const CGHeroInstance * hero) const;
+	/// sw_HQ: equip the hero's best artifacts from its backpack; returns moves made.
+	int gearPass(const CGHeroInstance * hero);
+	/// sw_HQ: an artifact's worth on a hero (primary skills, then price / 5).
+	int64_t gearScore(const CArtifactInstance * art) const;
+	int gearDay_ = -1;
 
 	/// Instance id of the hero that roams and fights, -1 when we have none.
 	int32_t fieldHeroId_ = -1;

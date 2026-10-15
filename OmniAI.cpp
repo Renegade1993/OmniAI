@@ -59,6 +59,9 @@
 #include "mapObjects/IMarket.h"
 #include "entities/building/CBuilding.h"
 #include "entities/artifact/ArtifactUtils.h"
+#include "entities/artifact/CArtifactInstance.h"
+#include "networkPacks/ArtifactLocation.h"
+#include "bonuses/Bonus.h"
 #include "gameState/UpgradeInfo.h"
 #include "entities/ResourceTypeHandler.h"
 #include "entities/building/TownFortifications.h"
@@ -1208,6 +1211,34 @@ void OmniAI::runTurn()
 		else
 			frontierDryDays_ = 0;
 		prevSeenCount_ = seen;
+	}
+
+	// sw_HQ: once a day, the field heroes wear their best artifacts
+	// (FINISH-BI, October 14th: the top hero's attack+defence 16 against
+	// Nullkiller's 31 on day 56, half of it per level, not level).
+	if(sw("HQ") && cb && cb->getDate(Date::DAY) != gearDay_)
+	{
+		gearDay_ = cb->getDate(Date::DAY);
+		for(int32_t id : {fieldHeroId_, secondFieldId_})
+		{
+			const CGHeroInstance * h = id >= 0 ? cb->getHero(ObjectInstanceID(id)) : nullptr;
+			if(!h)
+				continue;
+			gearPass(h);
+			if(id == fieldHeroId_ && decisionLog_)
+			{
+				int worn = 0;
+				for(const auto & w : h->artifactsWorn)
+					if(w.second.getArt())
+						++worn;
+				decisionLog_->line("   GEAR d" + std::to_string(gearDay_) + " " + h->getNameTranslated()
+					+ " worn=" + std::to_string(worn) + " backpack=" + std::to_string(h->artifactsInBackpack.size())
+					+ " a" + std::to_string(h->getPrimSkillLevel(PrimarySkill::ATTACK))
+					+ "/d" + std::to_string(h->getPrimSkillLevel(PrimarySkill::DEFENSE))
+					+ "/p" + std::to_string(h->getPrimSkillLevel(PrimarySkill::SPELL_POWER))
+					+ "/k" + std::to_string(h->getPrimSkillLevel(PrimarySkill::KNOWLEDGE)));
+			}
+		}
 	}
 
 	// The v2 engine plays the rest of the day (engine/Engine.cpp).
@@ -12495,6 +12526,9 @@ void OmniAI::handOver(const CGHeroInstance * from, const CGHeroInstance * to)
 		cb->bulkMoveArtifacts(f->id, t->id, false, true, true);
 		decisionLog_->line("  ARTIFACTS from " + f->getNameTranslated() + " to "
 			+ t->getNameTranslated());
+		if(sw("HQ"))
+			if(const CGHeroInstance * t2 = cb->getHero(toId))
+				gearPass(t2);
 	}
 }
 
@@ -12568,6 +12602,80 @@ bool OmniAI::moveOneStack(const CArmedInstance * src, const CArmedInstance * dst
 	else
 		cb->mergeStacks(src, dst, slot, target);
 	return true;
+}
+
+int64_t OmniAI::gearScore(const CArtifactInstance * art) const
+{
+	if(!art || !art->getType() || art->isScroll() || art->getType()->getId() == ArtifactID::SPELLBOOK)
+		return 0;
+	const CArtifact * type = art->getType();
+	int64_t score = int64_t(type->getPrice()) / 5;
+	for(const auto & b : type->getExportedBonusList())
+	{
+		if(!b || b->type != BonusType::PRIMARY_SKILL)
+			continue;
+		if(b->subtype == PrimarySkill::ATTACK || b->subtype == PrimarySkill::DEFENSE)
+			score += int64_t(b->val) * 300;
+		else
+			score += int64_t(b->val) * 150;
+	}
+	return score;
+}
+
+int OmniAI::gearPass(const CGHeroInstance * hero)
+{
+	// Nullkiller's pickBestArtifacts (AIGateway.cpp), reduced to one hero's
+	// own backpack: a backpack artifact goes into a free slot it fits, or
+	// replaces a worn one that scores lower. Bounded at 16 moves.
+	if(!cb || !hero)
+		return 0;
+	int moves = 0;
+	bool changed = true;
+	while(changed && moves < 16)
+	{
+		changed = false;
+		const CGHeroInstance * h = cb->getHero(hero->id);
+		if(!h)
+			break;
+		for(const auto & slotInfo : h->artifactsInBackpack)
+		{
+			const CArtifactInstance * art = slotInfo.getArt();
+			if(!art || !art->getType() || art->isScroll())
+				continue;
+			const ArtifactPosition from = h->getArtPos(art);
+			const auto slots = art->getType()->getPossibleSlots();
+			const auto it = slots.find(h->bearerType());
+			if(it == slots.end())
+				continue;
+			const int64_t mine = gearScore(art);
+			for(const ArtifactPosition & slot : it->second)
+			{
+				if(h->isPositionFree(slot) && art->canBePutAt(h, slot, true))
+				{
+					cb->swapArtifacts(ArtifactLocation(h->id, from), ArtifactLocation(h->id, slot));
+					changed = true;
+					break;
+				}
+				const ArtSlotInfo * worn = h->getSlot(slot);
+				if(worn && worn->getArt() && !worn->locked && ArtifactUtils::isArtRemovable({slot, *worn})
+					&& gearScore(worn->getArt()) < mine && art->canBePutAt(h, slot, true))
+				{
+					cb->swapArtifacts(ArtifactLocation(h->id, from), ArtifactLocation(h->id, slot));
+					changed = true;
+					break;
+				}
+			}
+			if(changed)
+			{
+				++moves;
+				if(decisionLog_)
+					decisionLog_->line("   GEAR " + h->getNameTranslated() + " equips "
+						+ art->getType()->getNameTranslated() + " (score " + std::to_string(mine) + ")");
+				break;
+			}
+		}
+	}
+	return moves;
 }
 
 bool OmniAI::carriesArtifacts(const CGHeroInstance * hero) const

@@ -744,8 +744,26 @@ double Engine::visitValue(const CGObjectInstance * obj, const CGHeroInstance * h
 				continue;
 			const auto & reward = rw->configuration.info[index].reward;
 			double e = xpWorth(hero, double(reward.heroExperience)) - host_.xpValue(hero, double(reward.heroExperience));
-			for(si32 points : reward.primary)
-				e += double(std::max(0, points)) * levelWorth(hero);
+			if(s_.on("HQ"))
+			{
+				// sw_HQ: a permanent attack point is worth 5% of the main army,
+				// a defence point 2.5%; to any other hero the points are worth
+				// nothing, so they are left for the main hero.
+				if(hero->id.getNum() == mainHero_)
+				{
+					const double army = armyOf(hero);
+					size_t k = 0;
+					for(si32 points : reward.primary)
+					{
+						const double p = double(std::max(0, points));
+						e += k == 0 ? p * 0.05 * army : k == 1 ? p * 0.025 * army : p * levelWorth(hero);
+						++k;
+					}
+				}
+			}
+			else
+				for(si32 points : reward.primary)
+					e += double(std::max(0, points)) * levelWorth(hero);
 			extra = std::max(extra, e);
 		}
 		value += extra;
