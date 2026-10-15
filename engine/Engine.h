@@ -161,6 +161,11 @@ private:
 	std::map<int32_t, double> discovered_;           // object -> its worth to the main hero when first seen
 	double discoveredSum_ = 0.0;
 	int movesToday_ = 0;
+	int xpIdle_ = 0;                                 // sw_XP: 0, 1 (pickup floor 5%) or 2 (loss budget 0.50), today
+	bool xpGuard_ = false;                           // sw_XP: a town of ours is threatened today (parts 1-2 off)
+	int xpSafe_ = 0;                                 // sw_XP: options scored today with the doubled experience price
+	int xpSteps_ = 0;                                // sw_XP: fights scored today under the 0.50 loss budget
+	std::vector<FoeInfo> xpFoes_;                    // sw_XP: enemy heroes seen, cached once a pass
 	std::set<int> monsterLogDay_;
 	std::vector<std::vector<uint8_t>> visLevels_;   // tiles seen this pass, per level
 	double density_ = 10.0;                          // army value per unseen tile, this pass
@@ -195,6 +200,12 @@ private:
 	bool dangerousEV(const CGHeroInstance * hero, const int3 & tile,
 		const std::vector<FoeInfo> & foes) const;
 	bool carriesForMain(const CGHeroInstance * hero, const CPathsInfo * paths) const;
+	/// sw_XP: the main hero has most of its movement and no job in this pass's plan.
+	bool mainIdleIn(const std::vector<Option> & plan) const;
+	/// sw_XP: a seen enemy hero (last 3 days) is nearer the tile than the hero is.
+	bool xpFoeNearer(const int3 & tile, const CGHeroInstance * hero) const;
+	/// sw_XP: no seen enemy hero (last 3 days) that can reach the tile has at least `after` army.
+	bool xpStepSafe(const int3 & tile, double after) const;
 	static double armyOf(const CGHeroInstance * hero);
 	static std::string kindName(Target::Kind kind);
 };

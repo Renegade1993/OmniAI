@@ -223,6 +223,10 @@ void Engine::makeTurn()
 	doneToday_.clear();
 	noMoves_.clear();
 	movesToday_ = 0;
+	xpIdle_ = 0;
+	xpSafe_ = 0;
+	xpSteps_ = 0;
+	xpGuard_ = s_.on("XP") && !host_.threatenedTowns().empty();
 
 	hireToCap();
 	host_.townPhase(true);
@@ -260,6 +264,16 @@ void Engine::makeTurn()
 		}
 		const std::vector<Target> targets = proposeTargets();
 		const std::vector<Option> plan = assign(scoreOptions(targets), targets);
+		// sw_XP: a main hero left with its day's movement and no job steps up
+		// once to the 5% pickup floor, then once to the 0.50 loss budget for
+		// neutral stacks (FINISH-BI: 8 such days a game, 90th percentile 25),
+		// unless a town of ours is threatened today.
+		if(s_.on("XP") && !xpGuard_ && xpIdle_ < 2 && mainIdleIn(plan))
+		{
+			++xpIdle_;
+			if(plan.empty())
+				continue;
+		}
 		if(plan.empty())
 			break;
 		// A pass in which every assigned walk failed still made progress:
@@ -296,6 +310,47 @@ void Engine::makeTurn()
 		+ " unmoved=" + std::to_string(idle) + " mpLeft=" + fmt0(100.0 * mpLeft / std::max(1.0, mpAll)) + "%"
 		+ " main=" + std::to_string(mainHero_) + " dens=" + fmt0(density_)
 		+ (left.str().empty() ? "" : " |" + left.str()));
+	if(s_.on("XP"))
+	{
+		const CGHeroInstance * main = mainHero_ >= 0 ? cb.getHero(ObjectInstanceID(mainHero_)) : nullptr;
+		host_.logLine("   V2 XP d" + std::to_string(day_) + ": " + (main ? main->getNameTranslated() : std::string("-"))
+			+ " idle=" + std::to_string(xpIdle_) + " safe=" + std::to_string(xpSafe_)
+			+ " steps=" + std::to_string(xpSteps_)
+			+ " guard=" + (xpGuard_ ? "on" : "off"));
+	}
+}
+
+bool Engine::mainIdleIn(const std::vector<Option> & plan) const
+{
+	if(mainHero_ < 0 || doneToday_.count(mainHero_))
+		return false;
+	const CGHeroInstance * main = host_.game().getHero(ObjectInstanceID(mainHero_));
+	if(!main || double(main->movementPointsRemaining()) < 0.75 * double(std::max(1, main->movementPointsLimit(true))))
+		return false;
+	for(const Option & o : plan)
+		if(o.hero == mainHero_)
+			return false;
+	return true;
+}
+
+bool Engine::xpFoeNearer(const int3 & tile, const CGHeroInstance * hero) const
+{
+	if(!hero)
+		return true;
+	const int ours = chebyshev(hero->visitablePos(), tile);
+	for(const FoeInfo & f : xpFoes_)
+		if(f.ageDays <= 3 && f.pos.z == tile.z && chebyshev(f.pos, tile) < ours)
+			return true;
+	return false;
+}
+
+bool Engine::xpStepSafe(const int3 & tile, double after) const
+{
+	for(const FoeInfo & f : xpFoes_)
+		if(f.ageDays <= 3 && f.pos.z == tile.z && f.strength >= after
+			&& chebyshev(f.pos, tile) <= f.reach * (1 + f.ageDays))
+			return false;
+	return true;
 }
 
 int Engine::chooseSecondarySkill(const CGHeroInstance * hero, const std::vector<SecondarySkill> & offered) const
@@ -1122,7 +1177,31 @@ bool Engine::scoreOne(const CGHeroInstance * hero, const CPathsInfo * paths, con
 				: host_.pocketBehind(t.tile, hero) + gateValue(paths, t.tile));
 			if(reward <= 0.0)
 				return false;
-			if(!priceFight(armed))
+			if(s_.on("XP") && isMain)
+			{
+				// sw_XP parts 2 and 3: the main hero's own price of a neutral
+				// fight, one estimate for both.
+				const FightEstimate e = host_.estimate(hero, armed);
+				// The step (pass 85, point 2): only when no seen enemy hero that
+				// can reach the tile would still beat what is left after the fight.
+				const bool step = xpIdle_ >= 2 && e.win && e.kept < 1.0 - s_.lossBudget && e.kept >= 0.50
+					&& xpStepSafe(t.tile, army * e.kept);
+				if(!e.win || (e.kept < 1.0 - s_.lossBudget && !step))
+					return false;
+				if(step)
+					++xpSteps_;
+				loss += (1.0 - e.kept) * army;
+				// Not while walking to another target (pass 85, point 3): the
+				// doubled price could otherwise outbid momentum every pass.
+				const auto lt = lastTile_.find(hero->id.getNum());
+				const bool walking = lt != lastTile_.end() && lt->second != t.tile && lt->second != hero->visitablePos();
+				if(!walking && e.kept >= 0.95 && (!xpGuard_ || days <= 2.0))
+				{
+					reward += xpWorth(hero, xp);
+					++xpSafe_;
+				}
+			}
+			else if(!priceFight(armed))
 				return false;
 			break;
 		}
@@ -1149,7 +1228,13 @@ bool Engine::scoreOne(const CGHeroInstance * hero, const CPathsInfo * paths, con
 			const double mainArmy = main ? armyOf(main) : army;
 			if(isMain)
 			{
-				if(t.reward < keep * std::max(800.0, 0.25 * army))
+				// sw_XP part 1: an idle main hero takes a pool down to 5% of its
+				// army (V2M1BIF2SM07: 64k-89k sat below the 76k floor for 7 days).
+				// Pass 85: the floor grows with the walk (points 1), and no pickup
+				// from a town a seen enemy hero is nearer to (point 4).
+				const bool xpPickup = s_.on("XP") && xpIdle_ >= 1 && !xpFoeNearer(t.tile, hero);
+				const double floorShare = xpPickup ? std::min(0.25, 0.05 * (days + 1.0)) : 0.25;
+				if(t.reward < keep * std::max(800.0, floorShare * army))
 					return false;
 				reward = s_.garrisonWorth * t.reward;
 			}
@@ -1253,6 +1338,8 @@ std::vector<Option> Engine::scoreOptions(const std::vector<Target> & targets)
 {
 	CCallback & cb = host_.game();
 	const std::vector<FoeInfo> foes = host_.foes();
+	if(s_.on("XP"))
+		xpFoes_ = foes;
 	std::set<int3> ourTowns;
 	for(const CGTownInstance * t : cb.getTownsInfo())
 		if(t)
