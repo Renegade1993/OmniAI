@@ -451,7 +451,10 @@ void Engine::pickMainHero()
 				if(n && n->reachable() && double(n->turns) <= s_.horizonDays)
 					pool += armyOf(o);
 			}
-			return h->getHeroStrength() * pool;
+			// Fighting strength only (October 15th, the Opus Reviewer's pass 93):
+			// getHeroStrength's magic term uses mana left over its limit, so a
+			// main hero that had cast its spells lost the role to a fresh hire.
+			return h->getFightingStrength() * pool;
 		};
 		double bestValue = -1.0;
 		for(const CGHeroInstance * h : heroes)
@@ -484,7 +487,8 @@ void Engine::pickMainHero()
 		mainHero_ = id;
 		if(best)
 			host_.logLine("   V2 MAIN " + best->getNameTranslated() + " (army "
-				+ fmt0(armyOf(best)) + ", level " + std::to_string(best->level) + ")");
+				+ fmt0(armyOf(best)) + ", level " + std::to_string(best->level) + ")"
+				+ " cls=" + HeroClassID::encode(best->getHeroClassID().getNum()));
 	}
 	host_.setMainHero(mainHero_);
 }
