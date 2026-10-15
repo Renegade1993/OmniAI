@@ -7405,7 +7405,8 @@ void OmniAI::assessPosture()
 			const bool moved = prev != foeSeen_.end()
 				&& (prev->second.moved || prev->second.pos != h->visitablePos());
 			foeSeen_[h->id.getNum()] = { double(h->getArmyStrength()), today,
-				h->visitablePos(), h->movementPointsLimit(true) / 100 + 1, moved };
+				h->visitablePos(), h->movementPointsLimit(true) / 100 + 1, moved,
+				int(h->getPrimSkillLevel(PrimarySkill::ATTACK)), int(h->getPrimSkillLevel(PrimarySkill::DEFENSE)) };
 			foeEverSeen_ = true;
 		}
 	}
@@ -12819,6 +12820,8 @@ std::vector<omniai::v2::FoeInfo> OmniAI::foes()
 		f.strength = kv.second.str;
 		f.reach = kv.second.reach;
 		f.ageDays = today - kv.second.day;
+		f.attack = kv.second.atk;
+		f.defence = kv.second.def;
 		out.push_back(f);
 	}
 	return out;

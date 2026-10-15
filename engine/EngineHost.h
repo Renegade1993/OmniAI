@@ -48,6 +48,9 @@ struct FoeInfo
 	double strength = 0.0;
 	int reach = 0;
 	int ageDays = 0;
+	// sw_EV (October 14th): the hero's attack and defence as last seen.
+	int attack = 0;
+	int defence = 0;
 };
 
 /// A town of ours that an enemy army can reach, with that army's strength.

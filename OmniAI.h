@@ -624,7 +624,8 @@ private:
 	/// removed from the map.
 	/// moved: seen at two different tiles at least once. The idle players
 	/// of a six-slot map never move and never threaten anything.
-	struct FoeSighting { double str = 0; int day = -1; int3 pos; int reach = 0; bool moved = false; };
+	struct FoeSighting { double str = 0; int day = -1; int3 pos; int reach = 0; bool moved = false;
+		int atk = 0; int def = 0; };
 	std::map<int32_t, FoeSighting> foeSeen_;
 
 	/// Send this hero home if one of our towns is under threat. Returns true

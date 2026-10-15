@@ -1001,6 +1001,34 @@ bool Engine::dangerousFor(const CGHeroInstance * hero, const int3 & tile,
 	return false;
 }
 
+bool Engine::dangerousEV(const CGHeroInstance * hero, const int3 & tile,
+	const std::vector<FoeInfo> & foes) const
+{
+	// FINISH-BI (October 14th): 93 of 116 losses end in one fight where
+	// Nullkiller's main hero, with a median 0.54 of its army against ours
+	// but three times the attack and defence, catches the field hero.
+	// The raw-army rule above called those foes safe.
+	if(!hero)
+		return false;
+	const double ours = armyOf(hero);
+	const int ourA = hero->getPrimSkillLevel(PrimarySkill::ATTACK);
+	const int ourD = hero->getPrimSkillLevel(PrimarySkill::DEFENSE);
+	// The battle damage rule: +5% a point of attack over defence (to +300%),
+	// -2.5% a point of defence over attack (to -70%).
+	auto mod = [](int diff) { return diff >= 0 ? std::min(1.0 + 0.05 * diff, 4.0) : std::max(1.0 + 0.025 * diff, 0.3); };
+	for(const FoeInfo & f : foes)
+	{
+		if(f.ageDays > 3 || f.pos.z != tile.z)
+			continue;
+		const double eff = f.strength * mod(f.attack - ourD) / mod(ourA - f.defence);
+		if(eff <= 0.8 * ours)
+			continue;
+		if(chebyshev(f.pos, tile) <= f.reach * (1 + f.ageDays))
+			return true;
+	}
+	return false;
+}
+
 bool Engine::scoreOne(const CGHeroInstance * hero, const CPathsInfo * paths, const Target & t,
 	Option & out)
 {
@@ -1271,6 +1299,7 @@ std::vector<Option> Engine::scoreOptions(const std::vector<Target> & targets)
 			host_.logLine("   V2 MONSTERS d" + std::to_string(day_) + " " + main->getNameTranslated()
 				+ " (" + fmt0(armyOf(main)) + "):" + o.str());
 	}
+	int evDropped = 0, evByStop = 0;
 	for(const CGHeroInstance * hero : cb.getHeroesInfo())
 	{
 		if(!hero || hero->movementPointsRemaining() <= 0 || doneToday_.count(hero->id.getNum()))
@@ -1288,12 +1317,37 @@ std::vector<Option> Engine::scoreOptions(const std::vector<Target> & targets)
 			if(!ourTowns.count(t.tile) && t.kind != Target::Kind::EnemyHero && !townless
 				&& dangerousFor(hero, t.tile, foes))
 				continue;
+			// sw_EV: the same exemptions, the skill-aware rule, on the target
+			// and on the tile where the hero stops today on its way there.
+			if(s_.on("EV") && !ourTowns.count(t.tile) && t.kind != Target::Kind::EnemyHero && !townless)
+			{
+				bool drop = dangerousEV(hero, t.tile, foes);
+				if(!drop)
+				{
+					const CGPathNode * n = paths->getPathInfo(t.tile);
+					while(n && n->turns > 0)
+						n = n->theNodeBefore;
+					if(n && n->coord != t.tile && !ourTowns.count(n->coord) && dangerousEV(hero, n->coord, foes))
+					{
+						drop = true;
+						++evByStop;
+					}
+				}
+				if(drop)
+				{
+					++evDropped;
+					continue;
+				}
+			}
 			Option o;
 			o.target = i;
 			if(scoreOne(hero, paths, t, o))
 				options.push_back(o);
 		}
 	}
+	if(evDropped)
+		host_.logLine("   V2 EV d" + std::to_string(day_) + ": " + std::to_string(evDropped)
+			+ " target(s) dropped beyond the raw-army rule, " + std::to_string(evByStop) + " by the stop tile");
 
 	// sw_BT (v2-exp-BT): a hero with another paying job within a day drops its
 	// plain explore jobs; monoliths, gates and road frontier stay.

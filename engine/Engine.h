@@ -190,6 +190,10 @@ private:
 	double onwardValue(const CGHeroInstance * hero, const int3 & tile) const;
 	bool dangerousFor(const CGHeroInstance * hero, const int3 & tile,
 		const std::vector<FoeInfo> & foes) const;
+	/// sw_EV: dangerousFor with the foe's army scaled by the attack/defence
+	/// damage rule against this hero, a 3-day age window and a 0.8 margin.
+	bool dangerousEV(const CGHeroInstance * hero, const int3 & tile,
+		const std::vector<FoeInfo> & foes) const;
 	bool carriesForMain(const CGHeroInstance * hero, const CPathsInfo * paths) const;
 	static double armyOf(const CGHeroInstance * hero);
 	static std::string kindName(Target::Kind kind);
