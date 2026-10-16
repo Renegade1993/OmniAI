@@ -446,14 +446,24 @@ void Engine::pickMainHero()
 		// (Nullkiller's HeroManager): a fresh hire standing in town takes the
 		// week's recruits and, ranked by army, took the role in 107 of BI's 144
 		// free changes on BIN's slots. Army breaks ties within 5% only.
+		// Pass 97: a challenger needs a quarter of the largest hero army, and a
+		// garrison slot rules out challengers only, never the incumbent.
+		double maxArmy = 0.0;
+		for(const CGHeroInstance * h : cb.getHeroesInfo())
+			if(h)
+				maxArmy = std::max(maxArmy, armyOf(h));
+		auto eligible = [&](const CGHeroInstance * h)
+		{
+			return h && (h == current || (!h->isGarrisoned() && armyOf(h) >= 0.25 * maxArmy));
+		};
 		double top = -1.0;
 		for(const CGHeroInstance * h : cb.getHeroesInfo())
-			if(h && !h->isGarrisoned())
+			if(eligible(h))
 				top = std::max(top, heroWorth(h));
 		for(const CGHeroInstance * h : cb.getHeroesInfo())
-			if(h && !h->isGarrisoned() && heroWorth(h) >= 0.95 * top && (!best || armyOf(h) > armyOf(best)))
+			if(eligible(h) && heroWorth(h) >= 0.95 * top && (!best || armyOf(h) > armyOf(best)))
 				best = h;
-		if(current && !current->isGarrisoned() && best && best != current && heroWorth(best) < 1.3 * heroWorth(current))
+		if(current && best && best != current && heroWorth(best) < 1.3 * heroWorth(current))
 			best = current;
 		if(!best)
 			best = current;

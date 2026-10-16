@@ -7364,7 +7364,8 @@ bool OmniAI::hireHeroIfNone()
 			else
 				continue;
 		}
-		const CGHeroInstance * pickHero = bestHireOffer(heroes, town->getFactionID(), sw("MH"));
+		// A surplus hire is bought for its army and keeps the army rule (pass 97).
+		const CGHeroInstance * pickHero = bestHireOffer(heroes, town->getFactionID(), sw("MH") && !surplusHire);
 		if(surplusHire && (!pickHero
 			|| pickHero->getArmyCost() < GameConstants::HERO_GOLD_COST / 2))
 			continue;   // not worth the price as an army purchase
