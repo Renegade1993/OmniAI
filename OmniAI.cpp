@@ -182,7 +182,7 @@ namespace
 	/// creatures without the mixed-faction morale penalty, the same preference
 	/// Nullkiller carries at 1.5x, applied more gently here.
 	const CGHeroInstance * bestHireOffer(const std::vector<const CGHeroInstance *> & offers,
-		FactionID faction)
+		FactionID faction, bool byHero = false)
 	{
 		const CGHeroInstance * pick = nullptr;
 		double pickScore = -1.0;
@@ -190,7 +190,10 @@ namespace
 		{
 			if(!offer)
 				continue;
-			double score = double(offer->getArmyStrength());
+			// sw_MH: the offer is scored by the hero (Nullkiller's
+			// RecruitHeroBehavior), its troops only breaking ties.
+			double score = byHero ? omniai::v2::heroWorth(offer) + 1e-7 * double(offer->getArmyStrength())
+				: double(offer->getArmyStrength());
 			if(offer->getFactionID() == faction)
 				score *= 1.25;
 			if(score > pickScore)
@@ -7361,7 +7364,7 @@ bool OmniAI::hireHeroIfNone()
 			else
 				continue;
 		}
-		const CGHeroInstance * pickHero = bestHireOffer(heroes, town->getFactionID());
+		const CGHeroInstance * pickHero = bestHireOffer(heroes, town->getFactionID(), sw("MH"));
 		if(surplusHire && (!pickHero
 			|| pickHero->getArmyCost() < GameConstants::HERO_GOLD_COST / 2))
 			continue;   // not worth the price as an army purchase
@@ -12332,7 +12335,7 @@ void OmniAI::showTavernWindow(const CGObjectInstance * object, const CGHeroInsta
 					"tavern: cannot afford a hero, " + std::to_string(gold) + " gold");
 			else
 			{
-				const CGHeroInstance * pick = bestHireOffer(heroes, visitorFaction);
+				const CGHeroInstance * pick = bestHireOffer(heroes, visitorFaction, sw("MH"));
 				decisionLog_->line("  hiring a second hero at the tavern: "
 					+ pick->getNameTranslated() + " with army "
 					+ std::to_string(uint64_t(pick->getArmyStrength())));

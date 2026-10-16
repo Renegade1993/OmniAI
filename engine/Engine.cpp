@@ -353,6 +353,19 @@ bool Engine::xpStepSafe(const int3 & tile, double after) const
 	return true;
 }
 
+double heroWorth(const CGHeroInstance * hero)
+{
+	if(!hero)
+		return 0.0;
+	double v = double(hero->level) + hero->getBasePrimarySkillValue(PrimarySkill::ATTACK)
+		+ hero->getBasePrimarySkillValue(PrimarySkill::DEFENSE);
+	for(const SecondarySkill s : {SecondarySkill(SecondarySkill::OFFENCE), SecondarySkill(SecondarySkill::ARMORER),
+		SecondarySkill(SecondarySkill::ARCHERY), SecondarySkill(SecondarySkill::TACTICS),
+		SecondarySkill(SecondarySkill::LEADERSHIP), SecondarySkill(SecondarySkill::LOGISTICS)})
+		v += 2.0 * hero->getSecSkillLevel(s);
+	return v;
+}
+
 int Engine::chooseSecondarySkill(const CGHeroInstance * hero, const std::vector<SecondarySkill> & offered) const
 {
 	// The legacy choice was random among known skills, so a main hero could
@@ -427,7 +440,25 @@ void Engine::pickMainHero()
 	CCallback & cb = host_.game();
 	const CGHeroInstance * current = mainHero_ >= 0 ? cb.getHero(ObjectInstanceID(mainHero_)) : nullptr;
 	const CGHeroInstance * best = nullptr;
-	if(s_.on("CL"))
+	if(s_.on("MH"))
+	{
+		// sw_MH: the role goes by the hero, not by the troops it holds
+		// (Nullkiller's HeroManager): a fresh hire standing in town takes the
+		// week's recruits and, ranked by army, took the role in 107 of BI's 144
+		// free changes on BIN's slots. Army breaks ties within 5% only.
+		double top = -1.0;
+		for(const CGHeroInstance * h : cb.getHeroesInfo())
+			if(h && !h->isGarrisoned())
+				top = std::max(top, heroWorth(h));
+		for(const CGHeroInstance * h : cb.getHeroesInfo())
+			if(h && !h->isGarrisoned() && heroWorth(h) >= 0.95 * top && (!best || armyOf(h) > armyOf(best)))
+				best = h;
+		if(current && !current->isGarrisoned() && best && best != current && heroWorth(best) < 1.3 * heroWorth(current))
+			best = current;
+		if(!best)
+			best = current;
+	}
+	else if(s_.on("CL"))
 	{
 		// sw_CL (v2-exp-CL 13b0fc2, CL2): the army moves between heroes, a
 		// hero's levels and primary skills do not. A hero is scored by its
@@ -488,7 +519,8 @@ void Engine::pickMainHero()
 		if(best)
 			host_.logLine("   V2 MAIN " + best->getNameTranslated() + " (army "
 				+ fmt0(armyOf(best)) + ", level " + std::to_string(best->level) + ")"
-				+ " cls=" + HeroClassID::encode(best->getHeroClassID().getNum()));
+				+ " cls=" + HeroClassID::encode(best->getHeroClassID().getNum())
+				+ (s_.on("MH") ? " mh=" + fmt0(heroWorth(best)) : std::string()));
 	}
 	host_.setMainHero(mainHero_);
 }

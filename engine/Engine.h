@@ -124,6 +124,10 @@ struct Option
 	double score = 0.0;
 };
 
+/// sw_MH (October 15th): a hero's own fighting worth, without the troops it holds: its level, base attack and
+/// defence, and 2 a level of each fighting secondary skill. Nullkiller ranks its main heroes and its hires this way.
+double heroWorth(const CGHeroInstance * hero);
+
 class Engine
 {
 public:
