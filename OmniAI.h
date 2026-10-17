@@ -156,6 +156,8 @@ private:
 	/// Switches from params.json (October 12th, plan task 8), for the shell's
 	/// own code; the engine reads its copy in its Settings.
 	std::map<std::string, int> switches_;
+	/// The engine's needCap, kept for sw_SP's price cap (pass 98 item 5).
+	double needCap_ = 4.0;
 	bool sw(const char * name) const
 	{
 		const auto it = switches_.find(name);

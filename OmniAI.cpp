@@ -785,6 +785,7 @@ void OmniAI::initGameInterface(std::shared_ptr<Environment> ENV, std::shared_ptr
 			omniai::v2::Settings settings = omniai::v2::loadSettings(
 				dir.empty() ? std::string() : dir + "\\params.json", hash, note);
 			switches_ = settings.switches;
+			needCap_ = settings.needCap;
 			engineV2_ = std::make_unique<omniai::v2::Engine>(*this, settings);
 			decisionLog_->line("  PARAMS hash=" + hash + " " + note);
 		}
@@ -1966,7 +1967,8 @@ void OmniAI::updateResourceScarcity()
 			for(int level = 0; level < int(ct->creatures.size()); ++level)
 			{
 				const BuildingID bid = BuildingID::getDwellingFromLevel(level, 0);
-				if(town->hasBuilt(bid) || !ct->buildings.count(bid) || ct->creatures[level].empty())
+				if(town->hasBuilt(bid) || !ct->buildings.count(bid) || ct->creatures[level].empty()
+					|| town->forbiddenBuildings.count(bid))
 					continue;
 				const auto * cre = ct->creatures[level][0].toCreature();
 				if(!cre)
@@ -1979,7 +1981,7 @@ void OmniAI::updateResourceScarcity()
 					if(missing <= 0)
 						continue;
 					const double face = (r == EGameResID::WOOD || r == EGameResID::ORE) ? 100.0 : 200.0;
-					mult[r] = std::max(mult[r], 1.0 + weekly / (double(missing) * face * 1.2));
+					mult[r] = std::max(mult[r], std::min(needCap_, 1.0 + weekly / (double(missing) * face * 1.2)));
 				}
 			}
 		}
@@ -11046,7 +11048,7 @@ bool OmniAI::higherBaseDwellingOpen(const CGTownInstance * town, int level, int 
 	for(int higher = level + 1; higher < std::min(top, int(t->creatures.size())); ++higher)
 	{
 		const BuildingID bid = BuildingID::getDwellingFromLevel(higher, 0);
-		if(town->hasBuilt(bid) || !t->buildings.count(bid))
+		if(town->hasBuilt(bid) || !t->buildings.count(bid) || town->forbiddenBuildings.count(bid))
 			continue;
 		const TResources & need = t->buildings.at(bid)->resources;
 		bool blocked = false;
