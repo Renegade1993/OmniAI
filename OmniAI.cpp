@@ -1968,7 +1968,7 @@ void OmniAI::updateResourceScarcity()
 			{
 				const BuildingID bid = BuildingID::getDwellingFromLevel(level, 0);
 				if(town->hasBuilt(bid) || !ct->buildings.count(bid) || ct->creatures[level].empty()
-					|| town->forbiddenBuildings.count(bid))
+					|| dwellingDead(town, bid))
 					continue;
 				const auto * cre = ct->creatures[level][0].toCreature();
 				if(!cre)
@@ -11034,6 +11034,22 @@ void OmniAI::showMapObjectSelectDialog(QueryID askID, const Component & icon,
 	executeAsync("objectSelect", [this, askID, answer]{ answerQuery(askID, answer); });
 }
 
+bool OmniAI::dwellingDead(const CGTownInstance * town, BuildingID bid) const
+{
+	const auto * t = town ? town->getTown() : nullptr;
+	if(!t || town->forbiddenBuildings.count(bid))
+		return true;
+	bool dead = false;
+	town->genBuildingRequirements(bid, true).morph(
+		[&](const BuildingID & dep) -> CBuilding::TRequired::Variant
+	{
+		if(!town->hasBuilt(dep) && (town->forbiddenBuildings.count(dep) || !t->buildings.count(dep)))
+			dead = true;
+		return dep;
+	});
+	return dead;
+}
+
 bool OmniAI::higherBaseDwellingOpen(const CGTownInstance * town, int level, int top) const
 {
 	// sw_BP (v2-exp-BP, top 6) and sw_CD (v2-exp-CD, top 7): a base dwelling
@@ -11048,7 +11064,7 @@ bool OmniAI::higherBaseDwellingOpen(const CGTownInstance * town, int level, int 
 	for(int higher = level + 1; higher < std::min(top, int(t->creatures.size())); ++higher)
 	{
 		const BuildingID bid = BuildingID::getDwellingFromLevel(higher, 0);
-		if(town->hasBuilt(bid) || !t->buildings.count(bid) || town->forbiddenBuildings.count(bid))
+		if(town->hasBuilt(bid) || !t->buildings.count(bid) || dwellingDead(town, bid))
 			continue;
 		const TResources & need = t->buildings.at(bid)->resources;
 		bool blocked = false;

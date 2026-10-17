@@ -337,6 +337,9 @@ private:
 	/// the hero it can replace.
 	double buildingValue(const CGTownInstance * town, const BuildingID & id) const;
 	bool higherBaseDwellingOpen(const CGTownInstance * town, int level, int top) const;
+	/// A dwelling the town can never build: forbidden, or a forbidden (or missing) building in its
+	/// requirement chain (pass 113; the test buildInTown uses).
+	bool dwellingDead(const CGTownInstance * town, BuildingID bid) const;
 
 	void buildInTown(const CGTownInstance * town);
 	void buildInAllTowns();
