@@ -12772,7 +12772,12 @@ std::optional<BattleAction> OmniAI::makeSurrenderRetreatDecision(const BattleID 
 		return std::nullopt;
 	if(battleState.ourHero && battleState.ourHero->patrol.patrolling)
 		return std::nullopt;   // nowhere to flee to; same exemption Nullkiller carries
-	if(!battleState.isLastTurnBeforeDie)
+	// sw_LT (Opus Map Vision's opus-ltflag 7375d65, carried into the base by OmniAI Dev 2026-10-23): no battle AI set
+	// isLastTurnBeforeDie until DMB's BattleAI commit b71281bcf (branch opus-retreat), so this retreat never ran. So that the
+	// benchmark's play does not change with that DMB build, it runs only under sw_LT, off by default; turning it on is a behaviour
+	// change with its own PREREG. The gate sits on the test itself (not at the top of the function, as in 7375d65) so that sw_RF's
+	// own retreat test above it (v2-xd-rf) is untouched wherever the two meet.
+	if(!sw("LT") || !battleState.isLastTurnBeforeDie)
 		return std::nullopt;
 
 	std::ostringstream o;
