@@ -4508,7 +4508,7 @@ bool OmniAI::runRegistryTask(const CGHeroInstance * hero, CPathsInfo * paths)
 			// it steps into the garrison slot.
 			if(town->getVisitingHero() == hero)
 			{
-				cb->swapGarrisonHero(town);
+				swapGarrisonChecked(town);
 				return true;
 			}
 			if(town->getGarrisonHero() == hero)
@@ -5243,7 +5243,7 @@ void OmniAI::consolidateTownDefence()
 				if(weak->stacksCount() > 1)
 					handOver(weak, strong);
 				if(visStronger)
-					cb->swapGarrisonHero(town);
+					swapGarrisonChecked(town);
 				decisionLog_->line("  WALLS " + town->getNameTranslated() + ": "
 					+ strong->getNameTranslated() + " holds the garrison with "
 					+ std::to_string(uint64_t(strong->getArmyStrength())) + ", "
@@ -5276,7 +5276,7 @@ void OmniAI::consolidateTownDefence()
 			decisionLog_->line("  DOOR " + town->getNameTranslated() + ": "
 				+ vis->getNameTranslated() + " steps into the garrison so "
 				+ field->getNameTranslated() + " can come in");
-			cb->swapGarrisonHero(town);
+			swapGarrisonChecked(town);
 		}
 		else if(auto vp = pathCache_->getPathsInfo(vis))
 		{
@@ -6220,7 +6220,7 @@ bool OmniAI::holdTheFort(const CGHeroInstance * hero, CPathsInfo * paths)
 				// pool moves with it; collectGarrison pulls a garrisoned
 				// holder's army as readily as the town's own slots.
 				if(town->getVisitingHero() == hero)
-					cb->swapGarrisonHero(town);
+					swapGarrisonChecked(town);
 				// Park what it is carrying where the field hero can reach
 				// it. A holder is not going anywhere with an army, and the
 				// garrison defends this town just as well: the only thing
@@ -6390,7 +6390,7 @@ bool OmniAI::pocketHold(const CGHeroInstance * hero, CPathsInfo * paths)
 			|| hero->visitablePos() == town->visitablePos())
 		{
 			if(town->getVisitingHero() == hero)
-				cb->swapGarrisonHero(town);
+				swapGarrisonChecked(town);
 			decisionLog_->line("   POCKET HOLD garrisoned in "
 				+ town->getNameTranslated());
 			return true;
@@ -6861,7 +6861,7 @@ bool OmniAI::walk(const CGHeroInstance * hero, const std::vector<int3> & steps,
 	{
 		if(town && town->tempOwner == playerID && town->getGarrisonHero() == hero)
 		{
-			cb->swapGarrisonHero(town);
+			swapGarrisonChecked(town);
 			break;
 		}
 	}
@@ -7326,7 +7326,7 @@ bool OmniAI::hireHeroIfNone()
 				continue;
 			if(!town->getGarrisonHero())
 			{
-				cb->swapGarrisonHero(town);
+				swapGarrisonChecked(town);
 				if(town->getVisitingHero())
 					continue;   // swap refused (no room to merge); slot still taken
 			}
@@ -11951,6 +11951,11 @@ void OmniAI::recruitFromDwelling(const CGDwelling * dwelling, const CArmedInstan
 {
 	if(!dwelling || !dst)
 		return;
+	// sw_NR (the lead's 17:00, refusals): one OmniAI thread recruits at a time, so the stock and the gold read below are the ones the
+	// server will see (the turn thread and the visit and dialog workers bought from the same pool: "cram <= 0", "lack of resources").
+	std::unique_lock<std::recursive_mutex> armyLock(armyMutex_, std::defer_lock);
+	if(sw("NR"))
+		armyLock.lock();
 	if((sw("BY") || sw("BW")) && troopBuyHeld(dynamic_cast<const CGTownInstance *>(dwelling)))
 	{
 		decisionLog_->detail("recruitment held: gold pressure " + std::to_string(goldPressure()).substr(0, 4)
@@ -12627,6 +12632,10 @@ bool OmniAI::moveOneStack(const CArmedInstance * src, const CArmedInstance * dst
 {
 	if(!cb || !src || !dst || src == dst || !slot.validSlot())
 		return false;
+	// sw_NR: the slots are read under the army lock (see recruitFromDwelling), and a merge goes only onto the same creature.
+	std::unique_lock<std::recursive_mutex> armyLock(armyMutex_, std::defer_lock);
+	if(sw("NR"))
+		armyLock.lock();
 	const auto & slots = src->Slots();
 	const auto it = slots.find(slot);
 	if(it == slots.end() || !it->second || !it->second->getCreature())
@@ -12647,8 +12656,26 @@ bool OmniAI::moveOneStack(const CArmedInstance * src, const CArmedInstance * dst
 	else if(dst->slotEmpty(target))
 		cb->swapCreatures(src, dst, slot, target);   // into the empty slot
 	else
+	{
+		if(sw("NR") && (!dst->getCreature(target) || dst->getCreature(target)->getId() != creature))
+			return false;   // the server refuses a merge of different creatures
 		cb->mergeStacks(src, dst, slot, target);
+	}
 	return true;
+}
+
+void OmniAI::swapGarrisonChecked(const CGTownInstance * town)
+{
+	// sw_NR: the server refuses a visiting-to-garrison swap when the hero's army and the garrison do not fit together
+	// (CGameHandler::garrisonSwap, "Cannot make garrison swap, not enough free slots!"); it is not sent.
+	if(sw("NR") && town && !town->getGarrisonHero() && town->getVisitingHero()
+		&& !town->getVisitingHero()->canBeMergedWith(*town))
+	{
+		if(decisionLog_)
+			decisionLog_->detail("NR: garrison swap in " + town->getNameTranslated() + " not sent (not enough free slots)");
+		return;
+	}
+	cb->swapGarrisonHero(town);
 }
 
 int64_t OmniAI::gearScore(const CArtifactInstance * art) const
@@ -12853,7 +12880,7 @@ bool OmniAI::move(const CGHeroInstance * hero, const std::vector<int3> & steps)
 	for(const CGTownInstance * town : cb->getTownsInfo())
 		if(town && town->tempOwner == playerID && town->getGarrisonHero() == hero)
 		{
-			cb->swapGarrisonHero(town);
+			swapGarrisonChecked(town);
 			break;
 		}
 	// An open query blocks every pack but its reply (see walk()), and so does
@@ -13013,7 +13040,7 @@ void OmniAI::takeGarrison(const CGTownInstance * town, const CGHeroInstance * he
 void OmniAI::leaveGarrison(const CGTownInstance * town)
 {
 	if(cb && town && town->tempOwner == playerID && town->getGarrisonHero() && !town->getVisitingHero())
-		cb->swapGarrisonHero(town);
+		swapGarrisonChecked(town);
 }
 
 void OmniAI::setMainHero(int32_t heroId)

@@ -385,6 +385,10 @@ private:
 	/// that cannot move are worth less than the hero that moves them.
 	void recruitFromDwelling(const CGDwelling * dwelling, const CArmedInstance * dst,
 		int goldReserve = 0);
+	/// sw_NR: recruitFromDwelling and moveOneStack hold it, so one OmniAI thread's purchase or stack move reads what another left.
+	std::recursive_mutex armyMutex_;
+	/// sw_NR: swapGarrisonHero, skipping a visiting-to-garrison swap the server refuses for lack of free slots.
+	void swapGarrisonChecked(const CGTownInstance * town);
 
 	/// Paint the engine's own view around the hero: fog, walls and how far
 	/// the path search actually reached. "Fogged", "walled" and "search
