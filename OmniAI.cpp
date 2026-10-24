@@ -11955,7 +11955,7 @@ void OmniAI::recruitFromDwelling(const CGDwelling * dwelling, const CArmedInstan
 	// server will see (the turn thread and the visit and dialog workers bought from the same pool: "cram <= 0", "lack of resources").
 	std::unique_lock<std::recursive_mutex> armyLock(armyMutex_, std::defer_lock);
 	if(sw("NR"))
-		armyLock.lock();
+		lockArmy(armyLock);
 	if((sw("BY") || sw("BW")) && troopBuyHeld(dynamic_cast<const CGTownInstance *>(dwelling)))
 	{
 		decisionLog_->detail("recruitment held: gold pressure " + std::to_string(goldPressure()).substr(0, 4)
@@ -12635,7 +12635,7 @@ bool OmniAI::moveOneStack(const CArmedInstance * src, const CArmedInstance * dst
 	// sw_NR: the slots are read under the army lock (see recruitFromDwelling), and a merge goes only onto the same creature.
 	std::unique_lock<std::recursive_mutex> armyLock(armyMutex_, std::defer_lock);
 	if(sw("NR"))
-		armyLock.lock();
+		lockArmy(armyLock);
 	const auto & slots = src->Slots();
 	const auto it = slots.find(slot);
 	if(it == slots.end() || !it->second || !it->second->getCreature())
@@ -12662,6 +12662,22 @@ bool OmniAI::moveOneStack(const CArmedInstance * src, const CArmedInstance * dst
 		cb->mergeStacks(src, dst, slot, target);
 	}
 	return true;
+}
+
+void OmniAI::lockArmy(std::unique_lock<std::recursive_mutex> & lock)
+{
+	// sw_NR revision 2: every OmniAI task runs on a worker holding CGameState::mutex shared, and a request's wait releases only the
+	// waiting thread's own share. A worker that blocked here with its share held kept the network thread from applying the reply the
+	// army lock's holder was waiting for (the NR smoke hung on day 8 twice). Waited for the way upgradeMutex_ and handOverMutex_ are.
+	if(lock.try_lock())
+		return;
+	if(workerHoldsGameState)
+	{
+		auto unlock = vstd::makeUnlockSharedGuard(CGameState::mutex);
+		lock.lock();
+	}
+	else
+		lock.lock();
 }
 
 void OmniAI::swapGarrisonChecked(const CGTownInstance * town)

@@ -389,6 +389,8 @@ private:
 	std::recursive_mutex armyMutex_;
 	/// sw_NR: swapGarrisonHero, skipping a visiting-to-garrison swap the server refuses for lack of free slots.
 	void swapGarrisonChecked(const CGTownInstance * town);
+	/// sw_NR revision 2: takes armyMutex_, letting go of the shared game-state lock while it waits (see recruitFromDwelling).
+	void lockArmy(std::unique_lock<std::recursive_mutex> & lock);
 
 	/// Paint the engine's own view around the hero: fog, walls and how far
 	/// the path search actually reached. "Fogged", "walled" and "search
