@@ -7382,9 +7382,9 @@ bool OmniAI::hireHeroIfNone()
 								occupied = true;
 						if(occupied)
 							continue;
-						// sw_NR revision 5: moveHero takes the hero's anchor position, q is the visitable tile; sent as it was,
+						// sw_DW (was sw_NR revision 5; its own switch on the Reviewer's 08:19, October 24th): moveHero takes the hero's anchor position, q is the visitable tile; sent as it was,
 						// the server read the tile to its west and refused the step ("not neighboring", day 1).
-						dispatcher_->moveHero(visitor, {sw("NR") ? visitor->convertFromVisitablePos(q) : q}, false);
+						dispatcher_->moveHero(visitor, {sw("DW") ? visitor->convertFromVisitablePos(q) : q}, false);
 					}
 				if(town->getVisitingHero())
 					continue;   // boxed in - slot stays taken today
