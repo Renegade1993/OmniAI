@@ -961,6 +961,30 @@ void OmniAI::maybeEndTurn()
 
 	executeAsync("endTurn", [this]
 	{
+		if(!endTurnPending_ || !cb)
+			return;
+		// sw_NR: a query or a battle can open between the check above and this task (K's watch game, day 20: the end turn went
+		// out with a level-up query open and was refused). Wait for it, at most 30 s, the game state lock let go as move() does.
+		if(sw("NR"))
+		{
+			auto busy = [this]{ return battlesActive_.load() > 0 || openQueries_.load() > 0; };
+			auto wait = [&]{
+				for(int i = 0; i < 600 && busy(); ++i)
+					std::this_thread::sleep_for(std::chrono::milliseconds(50));
+			};
+			if(busy())
+			{
+				if(workerHoldsGameState)
+				{
+					auto unlock = vstd::makeUnlockSharedGuard(CGameState::mutex);
+					wait();
+				}
+				else
+					wait();
+				if(decisionLog_)
+					decisionLog_->detail(std::string("NR: end turn waited for an open query or battle") + (busy() ? " (30 s, sent anyway)" : ""));
+			}
+		}
 		if(endTurnPending_ && cb)
 			cb->endTurn();
 	});
