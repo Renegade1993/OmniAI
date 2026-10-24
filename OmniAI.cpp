@@ -7362,6 +7362,9 @@ bool OmniAI::hireHeroIfNone()
 						// anchor position and q is the visitable tile; sent as it was, the server read the tile to its west and refused the step
 						// ("not neighboring", day 1). Off: no change in play.
 						dispatcher_->moveHero(visitor, {sw("DW") ? visitor->convertFromVisitablePos(q) : q}, false);
+						if(sw("DW") && sw("OB"))   // the Reviewer's 08:34 note: count the step itself, not the refusals
+							decisionLog_->line("   DW doorway step: " + visitor->getNameTranslated() + " out of "
+								+ town->getNameTranslated() + " to " + q.toString() + ", day " + std::to_string(cb->getDate(Date::DAY)));
 					}
 				if(town->getVisitingHero())
 					continue;   // boxed in - slot stays taken today
