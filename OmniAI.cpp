@@ -11553,6 +11553,14 @@ void OmniAI::upgradeArmy(const CArmedInstance * army, double beatRate)
 	army = dynamic_cast<const CArmedInstance *>(cb->getObj(armyId, false));
 	if(!army)
 		return;
+	// sw_NR revision 3 (the Reviewer's 17:09 point 1): an upgrade changes slots, so it holds the army lock (after the upgrade lock).
+	std::unique_lock<std::recursive_mutex> armyLock(armyMutex_, std::defer_lock);
+	if(sw("NR") && lockArmy(armyLock))
+	{
+		army = dynamic_cast<const CArmedInstance *>(cb->getObj(armyId, false));
+		if(!army || army->tempOwner != playerID)
+			return;
+	}
 	for(int i = 0; i < GameConstants::ARMY_SIZE; ++i)
 	{
 		const CStackInstance * s = army->getStackPtr(SlotID(i));
@@ -11979,7 +11987,17 @@ void OmniAI::recruitFromDwelling(const CGDwelling * dwelling, const CArmedInstan
 	// server will see (the turn thread and the visit and dialog workers bought from the same pool: "cram <= 0", "lack of resources").
 	std::unique_lock<std::recursive_mutex> armyLock(armyMutex_, std::defer_lock);
 	if(sw("NR"))
-		lockArmy(armyLock);
+	{
+		const ObjectInstanceID dwellingId = dwelling->id, dstId = dst->id;
+		if(lockArmy(armyLock))
+		{
+			dwelling = dynamic_cast<const CGDwelling *>(cb->getObj(dwellingId, false));
+			dst = dynamic_cast<const CArmedInstance *>(cb->getObj(dstId, false));
+			const auto * town = dynamic_cast<const CGTownInstance *>(dwelling);
+			if(!dwelling || !dst || dst->tempOwner != playerID || (town && town->tempOwner != playerID))
+				return;
+		}
+	}
 	if((sw("BY") || sw("BW")) && troopBuyHeld(dynamic_cast<const CGTownInstance *>(dwelling)))
 	{
 		decisionLog_->detail("recruitment held: gold pressure " + std::to_string(goldPressure()).substr(0, 4)
@@ -12121,6 +12139,19 @@ void OmniAI::collectGarrison(const CGTownInstance * town, const CGHeroInstance *
 {
 	if(!cb || !town || !hero)
 		return;
+	// sw_NR revision 3 (the Reviewer's 17:09 point 1): the garrison's swaps change slots, so they run under the army lock.
+	std::unique_lock<std::recursive_mutex> armyLock(armyMutex_, std::defer_lock);
+	if(sw("NR"))
+	{
+		const ObjectInstanceID townId = town->id, heroId = hero->id;
+		if(lockArmy(armyLock))
+		{
+			town = dynamic_cast<const CGTownInstance *>(cb->getObj(townId, false));
+			hero = cb->getHero(heroId);
+			if(!town || !hero || town->tempOwner != playerID || hero->tempOwner != playerID)
+				return;
+		}
+	}
 
 	// Troops standing in a town do not take mines or fight heroes. Anything
 	// bought into the garrison while nobody was home belongs in the army of
@@ -12457,6 +12488,20 @@ void OmniAI::handOver(const CGHeroInstance * from, const CGHeroInstance * to)
 	to = cb->getHero(to->id);
 	if(!from || !to)
 		return;
+	// sw_NR revision 3 (the Reviewer's 17:09 point 1): the hand-over's swaps change slots, so they run under the army lock (after the
+	// hand-over lock).
+	std::unique_lock<std::recursive_mutex> armyLock(armyMutex_, std::defer_lock);
+	if(sw("NR"))
+	{
+		const ObjectInstanceID fromId = from->id, toId = to->id;
+		if(lockArmy(armyLock))
+		{
+			from = cb->getHero(fromId);
+			to = cb->getHero(toId);
+			if(!from || !to || from->tempOwner != playerID || to->tempOwner != playerID)
+				return;
+		}
+	}
 
 	auto stackValue = [](const CStackInstance * s) -> uint64_t
 	{
@@ -12659,7 +12704,16 @@ bool OmniAI::moveOneStack(const CArmedInstance * src, const CArmedInstance * dst
 	// sw_NR: the slots are read under the army lock (see recruitFromDwelling), and a merge goes only onto the same creature.
 	std::unique_lock<std::recursive_mutex> armyLock(armyMutex_, std::defer_lock);
 	if(sw("NR"))
-		lockArmy(armyLock);
+	{
+		const ObjectInstanceID srcId = src->id, dstId = dst->id;
+		if(lockArmy(armyLock))
+		{
+			src = dynamic_cast<const CArmedInstance *>(cb->getObj(srcId, false));
+			dst = dynamic_cast<const CArmedInstance *>(cb->getObj(dstId, false));
+			if(!src || !dst || src->tempOwner != playerID || dst->tempOwner != playerID)
+				return false;
+		}
+	}
 	const auto & slots = src->Slots();
 	const auto it = slots.find(slot);
 	if(it == slots.end() || !it->second || !it->second->getCreature())
@@ -12688,13 +12742,14 @@ bool OmniAI::moveOneStack(const CArmedInstance * src, const CArmedInstance * dst
 	return true;
 }
 
-void OmniAI::lockArmy(std::unique_lock<std::recursive_mutex> & lock)
+bool OmniAI::lockArmy(std::unique_lock<std::recursive_mutex> & lock)
 {
 	// sw_NR revision 2: every OmniAI task runs on a worker holding CGameState::mutex shared, and a request's wait releases only the
 	// waiting thread's own share. A worker that blocked here with its share held kept the network thread from applying the reply the
 	// army lock's holder was waiting for (the NR smoke hung on day 8 twice). Waited for the way upgradeMutex_ and handOverMutex_ are.
+	// Revision 3 (the Reviewer's point A): returns true when it waited, since packs were applied meanwhile; the caller re-resolves.
 	if(lock.try_lock())
-		return;
+		return false;
 	if(workerHoldsGameState)
 	{
 		auto unlock = vstd::makeUnlockSharedGuard(CGameState::mutex);
@@ -12702,6 +12757,7 @@ void OmniAI::lockArmy(std::unique_lock<std::recursive_mutex> & lock)
 	}
 	else
 		lock.lock();
+	return true;
 }
 
 void OmniAI::swapGarrisonChecked(const CGTownInstance * town)
