@@ -11994,7 +11994,8 @@ void OmniAI::recruitFromDwelling(const CGDwelling * dwelling, const CArmedInstan
 			dwelling = dynamic_cast<const CGDwelling *>(cb->getObj(dwellingId, false));
 			dst = dynamic_cast<const CArmedInstance *>(cb->getObj(dstId, false));
 			const auto * town = dynamic_cast<const CGTownInstance *>(dwelling);
-			if(!dwelling || !dst || dst->tempOwner != playerID || (town && town->tempOwner != playerID))
+			if(!dwelling || !dst || dst->tempOwner != playerID || (town && town->tempOwner != playerID)
+				|| (dwelling->tempOwner.isValidPlayer() && dwelling->tempOwner != playerID))
 				return;
 		}
 	}
@@ -12235,6 +12236,10 @@ void OmniAI::collectGarrison(const CGTownInstance * town, const CGHeroInstance *
 	// and swapping it there folds the town's garrison stacks onto it. So
 	// the pool may be riding on the holder rather than sitting in the
 	// slots. Pull that too - it is the whole reason this hero walked home.
+	// sw_NR revision 4 (the Reviewer's Revision 3 read): let go of the army lock before handOver, which takes handOverMutex_ and then
+	// the army lock; holding it here waited for handOverMutex_ in the opposite order (a cycle with the heroExchange worker).
+	if(armyLock.owns_lock())
+		armyLock.unlock();
 	if(const CGHeroInstance * holder = town->getGarrisonHero())
 		if(holder != hero && holder->tempOwner == playerID)
 			handOver(holder, hero);
