@@ -220,6 +220,12 @@ private:
 	/// receipt re-issues it until playerEndsTurn clears the flag.
 	// Read and written from both the network thread and the turn thread.
 	std::atomic<bool> endTurnPending_{false};
+	// sw_DW (October 24th): one endTurn request in flight at a time. Two maybeEndTurn calls a millisecond apart queued two
+	// endTurn tasks on two workers; both saw endTurnPending_ before the server's PlayerEndsTurn, and the second was refused
+	// ("Player is not allowed to perform this action!"). A call that finds one in flight marks endTurnAgain_, and the sender
+	// re-issues once its own request has returned, so a refused end turn is still retried.
+	std::atomic<bool> endTurnInFlight_{false};
+	std::atomic<bool> endTurnAgain_{false};
 
 	// Battles in flight. A hero that walks into a monster is fighting now,
 	// and the engine rebuilds bonus system nodes hard for the whole of it.

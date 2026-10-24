@@ -961,8 +961,43 @@ void OmniAI::maybeEndTurn()
 
 	executeAsync("endTurn", [this]
 	{
-		if(endTurnPending_ && cb)
+		if(!endTurnPending_ || !cb)
+			return;
+		if(!sw("DW"))
+		{
 			cb->endTurn();
+			return;
+		}
+		// Claim the one slot. A call that finds it taken marks endTurnAgain_ and leaves if the sender is still out; the
+		// sender clears the slot before it reads the mark, so a mark set before that read is seen, and a call that saw
+		// the slot already free takes it itself (seq_cst atomics: no retry is lost, a stale mark costs one extra check).
+		for(;;)
+		{
+			bool idle = false;
+			if(endTurnInFlight_.compare_exchange_strong(idle, true))
+				break;
+			endTurnAgain_.store(true);
+			if(endTurnInFlight_.load())
+			{
+				if(sw("OB"))
+					decisionLog_->line("   DW end turn already in flight: this one is not sent");
+				return;
+			}
+		}
+		struct Release   // frees the slot if endTurn throws; disarmed once the slot is freed below
+		{
+			std::atomic<bool> & f;
+			bool armed = true;
+			~Release() { if(armed) f.store(false); }
+		} release{endTurnInFlight_};
+		if(!endTurnPending_)
+			return;
+		cb->endTurn();
+		release.armed = false;
+		endTurnInFlight_.store(false);
+		// A call that came while this one was out (a refusal's retry among them) goes again, through the same holds.
+		if(endTurnAgain_.exchange(false) && endTurnPending_)
+			maybeEndTurn();
 	});
 }
 
