@@ -13,6 +13,9 @@
 #include "../eval/ShadowDAG.h"
 #include "../eval/UtilityEvaluator.h"
 #include "../eval/DifficultyMatrix.h"
+#include "../eval/GuardBudget.h"
+#include "../eval/LevelReach.h"
+#include "../eval/IncomeHold.h"
 #include "../memory/LearningStore.h"
 
 #include "networkPacks/PacksForClient.h"
@@ -221,6 +224,50 @@ static void testLearningStoreFollowsDir()
 	fs::remove_all(dir, ec);
 }
 
+static void testIncomeHoldRules()
+{
+	// sw_IN (eval/IncomeHold.h). A Capitol path from the Fort, about 29,000 gold equivalent for 2,000 a day.
+	CHECK(incomePathRepaysFast(29000.0, 2000, 56.0), "IN: Capitol path from the Fort holds on a 56-day horizon");
+	CHECK(!incomePathRepaysFast(29000.0, 2000, 28.0), "IN: and not on a 28-day one");
+	CHECK(incomePathRepaysFast(17000.0, 2000, 28.0), "IN: from the Castle it holds on 28 days");
+	CHECK(incomePathRepaysFast(2500.0, 500, 28.0), "IN: a Town Hall holds everywhere");
+	CHECK(!incomePathRepaysFast(5000.0, 0, 112.0), "IN: no income, no hold");
+	CHECK(!incomePathRepaysFast(0.0, 1000, 56.0), "IN: a free path holds nothing");
+	CHECK(incomeHoldWithin({{10000, true}}, 2500, 2000) == 10000, "IN: 10,000 within 2,500 + 7 x 2,000");
+	CHECK(incomeHoldWithin({{10000, true}}, 0, 1000) == 0, "IN: 10,000 out of reach of 7 x 1,000");
+	CHECK(incomeHoldWithin({{10000, false}, {2500, true}}, 0, 1000) == 2500, "IN: only fast savings count");
+	CHECK(incomeHoldWithin({{8000, true}, {5000, true}, {2000, true}}, 0, 1500) == 10000, "IN: a saving past the reach is skipped, a later one still fits");
+	CHECK(incomeHoldWithin({}, 5000, 1000) == 0, "IN: no savings");
+}
+
+static void testLevelReachRule()
+{
+	// sw_XL (eval/LevelReach.h), on V2M1DCFSM15 day 70's shape: the foe underground, the target on the surface, a gate between.
+	const std::vector<std::pair<int3, int3>> gates{{int3(136, 138, 1), int3(136, 138, 0)}, {int3(136, 138, 0), int3(136, 138, 1)}};
+	CHECK(viaPassages(int3(131, 127, 1), int3(134, 140, 0), gates) == 11 + 2, "XL: foe to gate 11, gate to target 2");
+	CHECK(viaPassages(int3(131, 127, 1), int3(134, 140, 1), gates) == 13, "XL: same level is measured directly");
+	CHECK(viaPassages(int3(131, 127, 1), int3(134, 140, 0), {}) == INT_MAX, "XL: no known passage, out of reach");
+	CHECK(viaPassages(int3(10, 10, 0), int3(12, 12, 1), {{int3(50, 50, 1), int3(50, 50, 0)}}) == INT_MAX,
+		"XL: a passage pointing the wrong way does not count");
+	const std::vector<std::pair<int3, int3>> two{{int3(40, 40, 0), int3(40, 40, 1)}, {int3(12, 10, 0), int3(90, 90, 1)}};
+	CHECK(viaPassages(int3(10, 10, 0), int3(42, 42, 1), two) == 30 + 2, "XL: the shorter crossing wins");
+}
+
+static void testIncomeGuardRule()
+{
+	// sw_HD (eval/GuardBudget.h).
+	CHECK(dailyGoldEquivalent(true, false, 1000) == 1000.0, "HD: a gold mine is 1,000 a day");
+	CHECK(dailyGoldEquivalent(false, true, 2) == 200.0, "HD: a sawmill is 200 a day");
+	CHECK(dailyGoldEquivalent(false, false, 1) == 200.0, "HD: a crystal cavern is 200 a day");
+	CHECK(incomeGuardFight(true, 0.60, 1000.0, 32000.0, 20000.0, true), "HD: gold mine, kept 0.60, worth 32,000 against 8,000 lost");
+	CHECK(!incomeGuardFight(true, 0.54, 1000.0, 32000.0, 20000.0, true), "HD: not under 0.55");
+	CHECK(!incomeGuardFight(false, 0.70, 1000.0, 32000.0, 20000.0, true), "HD: not a loss");
+	CHECK(!incomeGuardFight(true, 0.60, 200.0, 32000.0, 20000.0, true), "HD: not for a 200-a-day mine");
+	CHECK(!incomeGuardFight(true, 0.60, 1000.0, 15000.0, 20000.0, true), "HD: not when worth under twice the loss (15,000 < 16,000)");
+	CHECK(!incomeGuardFight(true, 0.60, 1000.0, 32000.0, 20000.0, false), "HD: not with a seen enemy hero in reach");
+	CHECK(!incomeGuardFight(true, 0.60, 1000.0, 32000.0, 0.0, true), "HD: no army, no fight");
+}
+
 int main()
 {
 	testHandlePackRoundtrip();
@@ -235,6 +282,9 @@ int main()
 	testEvaluatorShadowIsLive();
 	testLearningStoreDisabledDefaults();
 	testLearningStoreFollowsDir();
+	testIncomeGuardRule();
+	testLevelReachRule();
+	testIncomeHoldRules();
 
 	std::printf("%s (%d failure%s)\n",
 		failures ? "FAILURES" : "ALL PASS", failures, failures == 1 ? "" : "s");

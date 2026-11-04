@@ -24,6 +24,8 @@
 #include "mapObjects/CGResource.h"
 #include "mapObjects/CGCreature.h"
 #include "mapObjects/MiscObjects.h"
+#include "../eval/GuardBudget.h"
+#include "../eval/LevelReach.h"
 #include "mapping/TerrainTile.h"
 #include "pathfinder/CGPathNode.h"
 #include "rewardable/Interface.h"
@@ -1106,15 +1108,48 @@ bool Engine::surroundingsSeen(const int3 & tile)
 	return true;
 }
 
+void Engine::logDanger(const CGHeroInstance * hero, const Target & t)
+{
+	// sw_DL (log only, October 26th): where the hero really stopped and what the danger rules say there, for every
+	// remembered foe near it. DRAFT-seen-killer-deaths.md: 124 of 158 field-hero deaths in the DW panels were to a
+	// NULLKILLER hero already seen at dawn, and the logs had no stop tile (hero_deaths_20261022.md: half walked toward it).
+	if(!hero)
+		return;
+	const int3 end = hero->visitablePos();
+	const double ours = armyOf(hero);
+	const int ourA = hero->getPrimSkillLevel(PrimarySkill::ATTACK);
+	const int ourD = hero->getPrimSkillLevel(PrimarySkill::DEFENSE);
+	auto mod = [](int diff) { return diff >= 0 ? std::min(1.0 + 0.05 * diff, 4.0) : std::max(1.0 + 0.025 * diff, 0.3); };
+	for(const FoeInfo & f : host_.foes())
+	{
+		const int dist = chebyshev(f.pos, end);
+		const int reach = std::max(1, f.reach);
+		if(dist > 2 * reach * (1 + std::max(0, f.ageDays)))
+			continue;
+		const std::vector<FoeInfo> one{f};
+		const double adj = f.strength * mod(f.attack - ourD) / mod(ourA - f.defence);
+		std::ostringstream o;
+		o << "   V2 DL d" << day_ << " " << hero->getNameTranslated() << " end=" << end.toString() << " army=" << fmt0(ours)
+		  << " " << ourA << "/" << ourD << " job=" << kindName(t.kind) << " target=" << t.tile.toString()
+		  << " | foe " << f.id << " at " << f.pos.toString() << (f.pos.z == end.z ? " same" : " other")
+		  << " age=" << f.ageDays << " reach=" << reach << " dist=" << dist << " raw=" << fmt0(f.strength)
+		  << " adj=" << fmt0(adj) << " end:for=" << dangerousFor(hero, end, one) << " ev=" << dangerousEV(hero, end, one)
+		  << " target:for=" << dangerousFor(hero, t.tile, one) << " ev=" << dangerousEV(hero, t.tile, one);
+		host_.logLine(o.str());
+	}
+}
+
 bool Engine::dangerousFor(const CGHeroInstance * hero, const int3 & tile,
 	const std::vector<FoeInfo> & foes) const
 {
 	const double ours = armyOf(hero);
 	for(const FoeInfo & f : foes)
 	{
-		if(f.ageDays > 1 || f.strength <= ours || f.pos.z != tile.z)
+		if(f.ageDays > 1 || f.strength <= ours || (f.pos.z != tile.z && !s_.on("XL")))
 			continue;
-		if(chebyshev(f.pos, tile) <= f.reach * (1 + f.ageDays))
+		// sw_XL: a foe on the other level counts at its shortest known crossing (eval/LevelReach.h).
+		const int d = f.pos.z == tile.z ? chebyshev(f.pos, tile) : omniai::viaPassages(f.pos, tile, xlPassages_);
+		if(d != INT_MAX && d <= f.reach * (1 + f.ageDays))
 			return true;
 	}
 	return false;
@@ -1137,12 +1172,13 @@ bool Engine::dangerousEV(const CGHeroInstance * hero, const int3 & tile,
 	auto mod = [](int diff) { return diff >= 0 ? std::min(1.0 + 0.05 * diff, 4.0) : std::max(1.0 + 0.025 * diff, 0.3); };
 	for(const FoeInfo & f : foes)
 	{
-		if(f.ageDays > 3 || f.pos.z != tile.z)
+		if(f.ageDays > 3 || (f.pos.z != tile.z && !s_.on("XL")))
 			continue;
 		const double eff = f.strength * mod(f.attack - ourD) / mod(ourA - f.defence);
 		if(eff <= 0.8 * ours)
 			continue;
-		if(chebyshev(f.pos, tile) <= f.reach * (1 + f.ageDays))
+		const int d = f.pos.z == tile.z ? chebyshev(f.pos, tile) : omniai::viaPassages(f.pos, tile, xlPassages_);
+		if(d != INT_MAX && d <= f.reach * (1 + f.ageDays))
 			return true;
 	}
 	return false;
@@ -1206,7 +1242,36 @@ bool Engine::scoreOne(const CGHeroInstance * hero, const CPathsInfo * paths, con
 			if(reward <= 0.0)
 				return false;
 			if(!priceFight(host_.guardAt(t.tile, hero)))
-				return false;
+			{
+				// sw_HD (October 26th): the loss budget refused the guard; an income object of 1,000 a day or more is
+				// still taken (gold mines: 1,000 a day or more) at an estimate of 0.55 or better when it is worth twice the expected loss and nobody
+				// seen can punish the hero after the fight (eval/GuardBudget.h). NK1-FOG: first gold mine held by
+				// dawn 28 in 26 of 80 games against NULLKILLER's 49, losses equal.
+				const auto * mine = dynamic_cast<const CGMine *>(obj);
+				const CArmedInstance * guard = host_.guardAt(t.tile, hero);
+				if(!s_.on("HD") || !mine || !guard || mine->tempOwner == hero->tempOwner)
+					return false;
+				const bool gold = mine->producedResource == GameResID(EGameResID::GOLD);
+				const bool woodOrOre = mine->producedResource == GameResID(EGameResID::WOOD)
+					|| mine->producedResource == GameResID(EGameResID::ORE);
+				const double daily = omniai::dailyGoldEquivalent(gold, woodOrOre, int(mine->producedQuantity));
+				const FightEstimate e = host_.estimate(hero, guard);
+				if(!omniai::incomeGuardFight(e.win, e.kept, daily, reward, army, xpStepSafe(t.tile, 0.8 * army * e.kept)))
+					return false;
+				loss += (1.0 - e.kept) * army;
+				// The walk re-checks every guarded step against the budget (V2 STOP); this guard passes it today.
+				if(hdDay_ != day_)
+				{
+					hdAdmitted_.clear();
+					hdDay_ = day_;
+				}
+				hdAdmitted_[{hero->id.getNum(), guard->id.getNum()}] = t.tile;   // the mine this admission is for
+				if(hdLogged_.insert({day_, t.tile}).second)
+					host_.logLine("   V2 HD d" + std::to_string(day_) + " " + hero->getNameTranslated() + " may fight the guard of "
+						+ obj->getObjectName() + " at (" + std::to_string(t.tile.x) + " " + std::to_string(t.tile.y) + " "
+						+ std::to_string(t.tile.z) + "): kept " + std::to_string(int(e.kept * 100)) + "%, worth "
+						+ std::to_string(int(reward)) + ", loss " + std::to_string(int((1.0 - e.kept) * army)));
+			}
 			reward += onwardValue(hero, t.tile);
 			break;
 		}
@@ -1383,9 +1448,64 @@ bool Engine::scoreOne(const CGHeroInstance * hero, const CPathsInfo * paths, con
 std::vector<Option> Engine::scoreOptions(const std::vector<Target> & targets)
 {
 	CCallback & cb = host_.game();
+	// sw_DL (log only): does new ground still open after the first month? Once a day, for the main hero: explore jobs,
+	// guards, guards with a wide gate (gateValue above 100) and how many are within 2 turns, and the widest one.
+	if(s_.on("DL") && dlGatesDay_ != day_)
+	{
+		dlGatesDay_ = day_;
+		const CGHeroInstance * mh = cb.getHero(ObjectInstanceID(mainHero_));
+		const auto mp = mh ? host_.paths(mh) : nullptr;
+		if(mh && mp)
+		{
+			int explore = 0, guards = 0, wide = 0, near2 = 0;
+			double bestGate = 0.0, bestKept = 0.0;
+			int3 bestTile(-1, -1, -1);
+			for(const Target & t : targets)
+			{
+				if(t.kind == Target::Kind::Explore)
+					++explore;
+				if(t.kind != Target::Kind::Monster)
+					continue;
+				++guards;
+				const double g = gateValue(mp.get(), t.tile);
+				if(g <= 100.0)
+					continue;
+				++wide;
+				const CGPathNode * node = mp->getPathInfo(t.tile);
+				if(node && node->reachable() && node->turns <= 2)
+					++near2;
+				if(g > bestGate)
+				{
+					bestGate = g;
+					bestTile = t.tile;
+					const auto * armed = dynamic_cast<const CArmedInstance *>(cb.getObj(t.id, false));
+					bestKept = armed ? host_.estimate(mh, armed).kept : 0.0;
+				}
+			}
+			host_.logLine("   V2 DL GATES d" + std::to_string(day_) + " explore=" + std::to_string(explore)
+				+ " guards=" + std::to_string(guards) + " wide=" + std::to_string(wide) + " reachable2=" + std::to_string(near2)
+				+ " best=" + bestTile.toString() + " gate=" + fmt0(bestGate) + " kept=" + fmt2(bestKept));
+		}
+	}
 	const std::vector<FoeInfo> foes = host_.foes();
-	if(s_.on("XP"))
+	if(s_.on("XP") || s_.on("HD"))   // sw_HD reads the same foes (xpStepSafe)
 		xpFoes_ = foes;
+	// sw_XL: the level passages whose both ends we know, entrance to exit, for the danger rules this pass.
+	xlPassages_.clear();
+	if(s_.on("XL"))
+		for(const CGObjectInstance * obj : cb.getAllVisitableObjs())
+		{
+			if(!obj || (obj->ID != Obj::MONOLITH_TWO_WAY && obj->ID != Obj::SUBTERRANEAN_GATE))
+				continue;
+			const auto * port = dynamic_cast<const CGTeleport *>(obj);
+			if(!port || !port->isEntrance() || !cb.isVisible(obj->visitablePos()))
+				continue;
+			for(const ObjectInstanceID & exit : cb.getTeleportChannelExits(port->channel, host_.me()))
+				if(exit != obj->id)
+					if(const CGObjectInstance * out = cb.getObj(exit, false))
+						if(out->visitablePos().z != obj->visitablePos().z)
+							xlPassages_.emplace_back(obj->visitablePos(), out->visitablePos());
+		}
 	std::set<int3> ourTowns;
 	for(const CGTownInstance * t : cb.getTownsInfo())
 		if(t)
@@ -1784,6 +1904,14 @@ bool Engine::execute(const std::vector<Option> & plan, const std::vector<Target>
 			const FightEstimate e = host_.estimate(hero, foe);
 			if(e.win && e.kept >= 1.0 - s_.lossBudget)
 				continue;
+			// sw_HD: the guard admitted today for this hero, and only on the job for that gold mine (the Reviewer, October 27th:
+			// another job whose path crosses the same guard keeps the budget check).
+			if(s_.on("HD") && hdDay_ == day_)
+			{
+				const auto adm = hdAdmitted_.find({o.hero, foe->id.getNum()});
+				if(adm != hdAdmitted_.end() && adm->second == t.tile)
+					continue;
+			}
 			host_.logLine("   V2 STOP " + hero->getNameTranslated() + " short of " + tile.toString()
 				+ ": guard " + foe->getObjectName() + " (" + fmt0(double(foe->getArmyStrength()))
 				+ ") at step " + std::to_string(i + 1) + " of " + std::to_string(steps.size()));
@@ -1829,6 +1957,8 @@ bool Engine::execute(const std::vector<Option> & plan, const std::vector<Target>
 		host_.move(hero, steps);
 
 		hero = cb.getHero(ObjectInstanceID(o.hero));   // a lost fight removes it
+		if(hero && s_.on("DL"))
+			logDanger(hero, t);
 		if(!hero)
 		{
 			host_.logLine("   V2 LOST hero " + std::to_string(o.hero) + " going to " + t.tile.toString()

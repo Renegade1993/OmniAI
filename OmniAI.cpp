@@ -24,6 +24,7 @@
 #include "memory/LearningStore.h"
 #include "eval/DifficultyMatrix.h"
 #include "eval/UtilityEvaluator.h"
+#include "eval/IncomeHold.h"
 #include "net/ActionDispatcher.h"
 #include "net/PendingActionQueue.h"
 #include "engine/Engine.h"
@@ -11645,6 +11646,43 @@ void OmniAI::upgradeArmy(const CArmedInstance * army, double beatRate)
 	}
 }
 
+int OmniAI::dailyGoldIncome() const
+{
+	// sw_IN: towns and mines, what goldPressure() counts as income.
+	if(!cb)
+		return 0;
+	int income = 0;
+	for(const CGTownInstance * town : cb->getTownsInfo())
+		if(town && town->tempOwner == playerID)
+			income += town->dailyIncome()[EGameResID::GOLD];
+	for(const CGObjectInstance * obj : cb->getMyObjects())
+		if(const auto * mine = dynamic_cast<const CGMine *>(obj))
+			income += mine->dailyIncome()[EGameResID::GOLD];
+	return income;
+}
+
+int OmniAI::incomeHoldTotal() const
+{
+	// sw_IN (October 26th): the savings recruitment keeps under the v2 engine. Only a saving for an income path that
+	// repays as a whole inside a third of the valuation horizon (buildReserveFast_, set by the planner) and that this
+	// week's income can reach; a threatened town's
+	// saving is never held (as buildReserveTotal). Nullkiller holds gold for income steps the same way
+	// (BuildingBehavior.cpp:79-90, SaveResources), and it stands at a Capitol by day 15 against our 27.5 (NK1-FOG).
+	if(!cb)
+		return 0;
+	if(!dangerTowns_.empty())
+		return 0;   // the hold is global gold: a threatened town's recruits come first (review, October 26th)
+	std::vector<std::pair<int, bool>> savings;
+	for(const auto & kv : buildReserve_)
+	{
+		if(dangerTowns_.count(kv.first))
+			continue;
+		const auto f = buildReserveFast_.find(kv.first);
+		savings.emplace_back(kv.second, f != buildReserveFast_.end() && f->second);
+	}
+	return omniai::incomeHoldWithin(savings, cb->getResourceAmount(EGameResID::GOLD), dailyGoldIncome());
+}
+
 int OmniAI::buildReserveTotal() const
 {
 	// A town that came under threat since dawn spends its savings on the
@@ -11701,7 +11739,10 @@ void OmniAI::buildInTown(const CGTownInstance * town)
 	// 5000 for the City Hall, lost the saving to a two-day threat, re-hired
 	// on day 8 with no reserve, and built the City Hall on day 14.
 	if(!threatened)
+	{
 		buildReserve_.erase(townKey);
+		buildReserveFast_.erase(townKey);
+	}
 
 	// The rate the gold would otherwise turn into army: the best AI value per
 	// gold among creatures on sale here, or the Pikeman-class rate (80 army
@@ -11760,6 +11801,7 @@ void OmniAI::buildInTown(const CGTownInstance * town)
 		BuildingID target = BuildingID::NONE, next = BuildingID::NONE;
 		double value = 0, cost = 0, roi = 0;
 		bool nextAllowed = false, income = false;
+		int incomeGain = 0;   // sw_IN: gold a day the path's best income step adds, net of what it replaces
 	};
 	Plan best;
 	int lastBlocked = -1;
@@ -11818,13 +11860,21 @@ void OmniAI::buildInTown(const CGTownInstance * town)
 		TResources cost;
 		double value = 0;
 		bool income = false;
+		int incomeGain = 0;
 		for(const BuildingID & p : path)
 		{
 			const CBuilding * pb = t->buildings.at(p).get();
 			cost += pb->resources;
 			value += directValue(p);
 			if(pb->produce[EGameResID::GOLD] > 0)
+			{
 				income = true;
+				// sw_IN: net of the hall it supersedes, built or on the same path (a Capitol over a City Hall adds 2000).
+				int gain = pb->produce[EGameResID::GOLD];
+				if(pb->upgrade != BuildingID::NONE && t->buildings.count(pb->upgrade))
+					gain -= t->buildings.at(pb->upgrade)->produce[EGameResID::GOLD];
+				incomeGain = std::max(incomeGain, gain);
+			}
 		}
 		const double gc = goldEquivalent(cost);
 		const double score = bw ? buildScore(town, id, cost, int(path.size()), pressure) : 0.0;
@@ -11874,7 +11924,7 @@ void OmniAI::buildInTown(const CGTownInstance * town)
 			continue;
 		const double roi = bw ? score / 1000.0 : value / gc;
 		if(roi > best.roi)
-			best = { id, next, value, gc, roi, nextAllowed, income };
+			best = { id, next, value, gc, roi, nextAllowed, income, incomeGain };
 	}
 
 	{
@@ -11918,6 +11968,8 @@ void OmniAI::buildInTown(const CGTownInstance * town)
 		if(best.income && !threatened)
 		{
 			buildReserve_[townKey] = need;
+			// sw_IN: held under the v2 engine only when the whole path repays inside a third of the horizon.
+			buildReserveFast_[townKey] = omniai::incomePathRepaysFast(best.cost, best.incomeGain, valueHorizonDays());
 			decisionLog_->detail("saving " + std::to_string(need) + " for building "
 				+ std::to_string(best.next.getNum()) + " toward "
 				+ std::to_string(best.target.getNum()) + " (path x"
@@ -11999,6 +12051,7 @@ void OmniAI::buildInAllTowns()
 		if(town)
 			buildInTown(town);
 	buildReserveCached_.store(buildReserveTotal());
+	incomeHoldCached_.store(incomeHoldTotal());   // sw_IN
 }
 
 // sw_BY and sw_BW: the City Hall purchase hold, lifted verbatim.
@@ -12099,7 +12152,15 @@ void OmniAI::recruitFromDwelling(const CGDwelling * dwelling, const CArmedInstan
 		// saving: V2M1F bought 41-46 percent of the stock offered on days 15-56
 		// with up to 35000 gold held back for buildings ("cannot afford" 373
 		// times on map 03). Buildings get the gold the rest of the week.
-		const int reserve = goldReserve + ((contactSoon() || engineV2_) ? 0 : buildReserveTotal());
+		// sw_IN: under the v2 engine an income saving that repays fast is held too (incomeHoldTotal).
+		const int savings = contactSoon() ? 0 : !engineV2_ ? buildReserveTotal() : sw("IN") ? incomeHoldCached_.load() : 0;
+		const int reserve = goldReserve + savings;
+		const int unitGold = creID.toCreature()->getFullRecruitCost()[EGameResID::GOLD];
+		const int goldNow = int(cb->getResourceAmount(EGameResID::GOLD));
+		if(savings > 0 && sw("IN") && count > 0 && goldNow - goldReserve >= unitGold
+			&& goldNow - reserve < int(count) * unitGold)
+			decisionLog_->detail("IN hold " + std::to_string(savings) + " for income steps, "
+				+ creID.toCreature()->getNameSingularTranslated() + " waits");
 		TResources spendable = cb->getResourceAmount();
 		if(reserve > 0)
 			spendable[EGameResID::GOLD] =

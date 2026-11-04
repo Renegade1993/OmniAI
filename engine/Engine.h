@@ -170,6 +170,10 @@ private:
 	int xpSafe_ = 0;                                 // sw_XP: options scored today with the doubled experience price
 	int xpSteps_ = 0;                                // sw_XP: fights scored today under the 0.50 loss budget
 	std::vector<FoeInfo> xpFoes_;                    // sw_XP: enemy heroes seen, cached once a pass
+	std::set<std::pair<int, int3>> hdLogged_;        // sw_HD: (day, tile) already logged, one V2 HD line each
+	std::map<std::pair<int32_t, int32_t>, int3> hdAdmitted_; // sw_HD: (hero, guard) -> the gold mine's tile, day hdDay_
+	int hdDay_ = -1;
+	std::vector<std::pair<int3, int3>> xlPassages_;  // sw_XL: known level passages, entrance -> exit, once a pass
 	std::set<int> monsterLogDay_;
 	std::vector<std::vector<uint8_t>> visLevels_;   // tiles seen this pass, per level
 	double density_ = 10.0;                          // army value per unseen tile, this pass
@@ -197,6 +201,9 @@ private:
 		const CGObjectInstance * guardObj);
 	void settlePaid();
 	double onwardValue(const CGHeroInstance * hero, const int3 & tile) const;
+	/// sw_DL (log only): the hero's stop tile and every remembered foe near it, with both danger rules' verdicts.
+	void logDanger(const CGHeroInstance * hero, const Target & t);
+	int dlGatesDay_ = -1;   // sw_DL: the day the GATES line was written
 	bool dangerousFor(const CGHeroInstance * hero, const int3 & tile,
 		const std::vector<FoeInfo> & foes) const;
 	/// sw_EV: dangerousFor with the foe's army scaled by the attack/defence

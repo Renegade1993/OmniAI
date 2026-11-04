@@ -359,6 +359,14 @@ private:
 	/// for a town's next planned step, town id -> gold. Recomputed at every
 	/// dawn build pass, dropped the moment the town is threatened.
 	std::map<int32_t, int> buildReserve_;
+	/// sw_IN: town id -> its saving repays fast (the whole path inside a third of the horizon).
+	std::map<int32_t, bool> buildReserveFast_;
+	/// sw_IN: incomeHoldTotal() at the last build pass, for the recruit sites on worker threads.
+	std::atomic<int> incomeHoldCached_{0};
+	/// sw_IN: daily gold from our towns and mines.
+	int dailyGoldIncome() const;
+	/// sw_IN: the part of buildReserve_ that recruitment keeps under the v2 engine.
+	int incomeHoldTotal() const;
 	/// Sum of the reserves above; what recruitment must leave in the purse.
 	int buildReserveTotal() const;
 	/// Gold beyond the planner's target, all creatures on sale and one hire.
