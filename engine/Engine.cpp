@@ -221,6 +221,43 @@ std::string Engine::kindName(Target::Kind kind)
 	return "?";
 }
 
+// sw_OB: one hero move's reasons as one JSON line (the observer contract): the option taken and up to three this hero did not
+// take this pass, best first.
+std::string Engine::reasonsJson(const Option & o, const std::vector<Target> & targets, const CGHeroInstance * hero, int pass) const
+{
+	auto esc = [](const std::string & s)
+	{
+		std::string r;
+		for(char c : s)
+		{
+			if(c == '"' || c == '\\')
+				r += '\\';
+			if(static_cast<unsigned char>(c) >= 0x20)
+				r += c;
+		}
+		return r;
+	};
+	auto tile = [](const int3 & p) { return "[" + std::to_string(p.x) + "," + std::to_string(p.y) + "," + std::to_string(p.z) + "]"; };
+	const Target & t = targets[o.target];
+	std::string j = "{\"day\":" + std::to_string(day_) + ",\"pass\":" + std::to_string(pass)
+		+ ",\"hero\":\"" + esc(hero->getNameTranslated()) + "\",\"main\":" + (o.hero == mainHero_ ? "true" : "false")
+		+ ",\"from\":" + tile(hero->visitablePos()) + ",\"to\":" + tile(t.tile)
+		+ ",\"kind\":\"" + kindName(t.kind) + "\",\"target\":\"" + esc(t.name) + "\",\"reward\":" + fmt0(o.reward)
+		+ ",\"loss\":" + fmt0(o.loss) + ",\"days\":" + fmt2(o.days) + ",\"score\":" + fmt0(o.score) + ",\"alts\":[";
+	std::vector<const Option *> alts;
+	for(const Option & a : passOptions_)
+		if(a.hero == o.hero && a.target != o.target)
+			alts.push_back(&a);
+	std::sort(alts.begin(), alts.end(), [](const Option * a, const Option * b) { return a->score > b->score; });
+	for(size_t i = 0; i < alts.size() && i < 3; ++i)
+	{
+		const Target & at = targets[alts[i]->target];
+		j += std::string(i ? "," : "") + "{\"kind\":\"" + kindName(at.kind) + "\",\"target\":\"" + esc(at.name)
+			+ "\",\"to\":" + tile(at.tile) + ",\"score\":" + fmt0(alts[i]->score) + "}";
+	}
+	return j + "]}";
+}
+
 void Engine::makeTurn()
 {
 	CCallback & cb = host_.game();
@@ -270,7 +307,10 @@ void Engine::makeTurn()
 			}
 		}
 		const std::vector<Target> targets = proposeTargets();
-		const std::vector<Option> plan = assign(scoreOptions(targets), targets);
+		std::vector<Option> scored = scoreOptions(targets);
+		if(s_.on("OB"))
+			passOptions_ = scored;
+		const std::vector<Option> plan = assign(std::move(scored), targets);
 		// sw_XP: a main hero left with its day's movement and no job steps up
 		// once to the 5% pickup floor, then once to the 0.50 loss budget for
 		// neutral stacks (FINISH-BI: 8 such days a game, 90th percentile 25),
@@ -1959,6 +1999,12 @@ bool Engine::execute(const std::vector<Option> & plan, const std::vector<Target>
 			+ (o.hero == mainHero_ ? "*" : "") + " " + kindName(t.kind) + " " + t.name
 			+ " at " + t.tile.toString() + " r=" + fmt0(o.reward) + " loss=" + fmt0(o.loss)
 			+ " d=" + fmt2(o.days) + " s=" + fmt0(o.score) + " steps=" + std::to_string(steps.size()));
+		// The watcher's pause point and narration before every v2 hero move (the lead, October 23rd: K's PAUSE did nothing because only
+		// the legacy loop called it). The reasons feed only under sw_OB; the pause and narration only in a watched game (the host).
+		host_.beforeMove(hero, s_.on("OB") ? reasonsJson(o, targets, hero, pass) : std::string());
+		hero = cb.getHero(ObjectInstanceID(o.hero));   // a watcher's pause cannot remove a hero, but read it again
+		if(!hero)
+			continue;
 		host_.move(hero, steps);
 
 		hero = cb.getHero(ObjectInstanceID(o.hero));   // a lost fight removes it

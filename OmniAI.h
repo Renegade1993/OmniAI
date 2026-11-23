@@ -41,6 +41,7 @@ VCMI_LIB_NAMESPACE_END
 #include <vector>
 #include <shared_mutex>
 #include <mutex>
+#include <fstream>
 #include <functional>
 #include <deque>
 #include <condition_variable>
@@ -63,6 +64,7 @@ public:
 	std::vector<int3> routeSteps(const CPathsInfo * paths, const CGHeroInstance * hero,
 		const int3 & target) override;
 	bool move(const CGHeroInstance * hero, const std::vector<int3> & steps) override;
+	void beforeMove(const CGHeroInstance * hero, const std::string & reasonsJson) override;
 	int openQueryCount() const override;
 	omniai::v2::FightEstimate estimate(const CGHeroInstance * hero, const CArmedInstance * target) override;
 	const CArmedInstance * guardAt(const int3 & tile, const CGHeroInstance * hero) override;
@@ -176,6 +178,8 @@ private:
 	/// In a watched game only: hold before the next hero action while the
 	/// PAUSE file exists in OmniAI's data folder (ten minutes at most).
 	void waitWhilePaused(const std::string & where);
+	/// sw_OB: the reasons feed, observer-<colour>.jsonl in OmniAI's folder, truncated at game start.
+	std::ofstream obFeed_;
 	bool narrate_ = false;
 	bool chat_ = false;   // narration into the game chat: a watched game with a window only
 	std::mutex narrateMutex_;

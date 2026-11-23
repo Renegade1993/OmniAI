@@ -78,6 +78,9 @@ public:
 		const int3 & target) = 0;
 	/// Moves the hero along `steps` (anchors). Steps out of a garrison first.
 	virtual bool move(const CGHeroInstance * hero, const std::vector<int3> & steps) = 0;
+	/// sw_OB (the observer contract, roster\NOTE-OmniAI-Observer-Contract-for-DMB-Dev.md): called before each hero move
+	/// with the move's reasons as one JSON object; the host writes the feed and holds while a watcher pauses.
+	virtual void beforeMove(const CGHeroInstance * hero, const std::string & reasonsJson) { (void)hero; (void)reasonsJson; }
 	/// Server queries (dialogs) still waiting for our answer; a move sent while
 	/// one is open is refused.
 	virtual int openQueryCount() const = 0;

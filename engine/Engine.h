@@ -191,6 +191,8 @@ private:
 		Option & out);
 	std::vector<Option> assign(std::vector<Option> options, const std::vector<Target> & targets);
 	bool execute(const std::vector<Option> & plan, const std::vector<Target> & targets, int pass);
+	std::vector<Option> passOptions_;   // sw_OB: this pass's scored options, for the reasons feed's alternatives
+	std::string reasonsJson(const Option & o, const std::vector<Target> & targets, const CGHeroInstance * hero, int pass) const;
 
 	// Helpers.
 	double visitValue(const CGObjectInstance * obj, const CGHeroInstance * hero);

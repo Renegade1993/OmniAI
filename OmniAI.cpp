@@ -697,6 +697,7 @@ void OmniAI::initGameInterface(std::shared_ptr<Environment> ENV, std::shared_ptr
 	decisionLog_->start(
 		std::string("player ") + playerID.toString() + ", difficulty " + profile_->name,
 		playerID.toString());
+	obFeed_.close();   // sw_OB: the next game's first move truncates the feed
 	// Narration for a person watching (K's ask, September 24th: a way to see
 	// the AI's moves AND its reasons live). The client turns spectator mode
 	// on by itself for any AI-only game that is not headless, so the
@@ -1510,6 +1511,25 @@ void OmniAI::queueNarration(const std::string & text)
 	if(lead == std::string::npos || (lead != 2 && lead != 3))
 		return;
 	const std::string body = text.substr(lead);
+	// The v2 engine's moves ("V2 p1 Rissa gather army to Silis at (119 18 0) r=2270 ..."): the hero, the goal and the tile, without
+	// the scores (October 24th; the verb V2 is too short for the rule below, so a watcher saw no moves at all).
+	if(lead == 3 && text.compare(lead, 4, "V2 p") == 0)
+	{
+		const size_t sp = text.find(' ', lead + 3);
+		if(sp == std::string::npos)
+			return;
+		std::string msg = text.substr(sp + 1);
+		const size_t score = msg.find(" r=");
+		if(score != std::string::npos)
+			msg.resize(score);
+		if(msg.size() > 140)
+			msg = msg.substr(0, 137) + "...";
+		std::lock_guard lock(narrateMutex_);
+		narrateQueue_.push_back(std::move(msg));
+		while(narrateQueue_.size() > 40)
+			narrateQueue_.pop_front();
+		return;
+	}
 	size_t end = 0;
 	while(end < body.size() && (std::isupper(static_cast<unsigned char>(body[end])) || body[end] == '-'))
 		++end;
@@ -1517,7 +1537,9 @@ void OmniAI::queueNarration(const std::string & text)
 	if(verb.size() < 3 || verb == "HERO")
 		return;
 	static const std::set<std::string> quiet = { "GRINDSCAN", "HUNTSCAN", "GROW", "ECON", "TRUTH",
-		"ROSTER", "BUILDSCAN", "FENCED", "HELD", "MAP" };
+		"ROSTER", "BUILDSCAN", "FENCED", "HELD", "MAP",
+		// logTruth's dawn dumps (the whole map: pickups, towns, every hero), which a watcher saw as LOOT d1 n=1571 ... (October 24th)
+		"LOOT", "TOWNS", "SEEN", "HEROES", "OWN" };
 	if(quiet.count(verb))
 		return;
 	static const std::set<std::string> events = { "BUILD", "FIGHT", "THREAT", "COMMANDER", "CHEST" };
@@ -1539,8 +1561,10 @@ void OmniAI::waitWhilePaused(const std::string & where)
 	// its next hero action, so a person can read the observer page and the
 	// map before the move is made; watch_match.py toggles the file from its
 	// console. Only in a watched game (the same switch as the narration), so a
-	// file left behind can never stall a benchmark, and never more than ten
-	// minutes at a stretch.
+	// file left behind can never stall a benchmark. No time limit (K, OA44: "stop
+	// time"; the Reviewer, November 7th): the pause lasts until the file goes, a
+	// STEP, or the AI is torn down at the game's end (stopping_), so quitting a
+	// paused game cannot hang on the worker join in ~OmniAI.
 	if(!narrate_)
 		return;
 	const std::string dir = omniDir();
@@ -1552,9 +1576,65 @@ void OmniAI::waitWhilePaused(const std::string & where)
 		return;
 	decisionLog_->line("  PAUSED before " + where + "'s move (delete the PAUSE file to go on)");
 	flushNarration();
-	const auto until = std::chrono::steady_clock::now() + std::chrono::minutes(10);
-	while(std::filesystem::exists(flag, ec) && std::chrono::steady_clock::now() < until)
-		std::this_thread::sleep_for(std::chrono::milliseconds(250));
+	// sw_OB (the observer contract): a STEP file while paused lets exactly one move through; the next move pauses again.
+	const std::filesystem::path step = std::filesystem::path(dir) / "STEP";
+	// The turn thread holds the game state lock in shared mode. Held through the pause, it stopped the client: the narration
+	// just sent comes back as a pack the network thread needs the lock for, and the window thread queued behind it (the 19.1
+	// watch client HUNG on November 6th, PAUSE down, in the watch proof W6A). Released while paused, as the engine's own
+	// request wait and executeAsync's busy wait do; nothing below reads the game state.
+	auto paused = [&]()
+	{
+		auto stopping = [this]()
+		{
+			std::lock_guard lock(taskMutex_);
+			return stopping_;
+		};
+		while(std::filesystem::exists(flag, ec) && !stopping())
+		{
+			if(sw("OB") && std::filesystem::exists(step, ec))
+			{
+				std::filesystem::remove(step, ec);
+				decisionLog_->line("  STEP: " + where + "'s move goes ahead, then OmniAI pauses again");
+				return;
+			}
+			std::this_thread::sleep_for(std::chrono::milliseconds(250));
+		}
+	};
+	if(workerHoldsGameState)
+	{
+		auto unlock = vstd::makeUnlockSharedGuard(CGameState::mutex);
+		paused();
+	}
+	else
+		paused();
+}
+
+void OmniAI::beforeMove(const CGHeroInstance * hero, const std::string & reasonsJson)
+{
+	// sw_OB: the reasons feed for an observer interface, then the watcher's pause point (roster\NOTE-OmniAI-Observer-Contract-
+	// for-DMB-Dev.md). The feed is written in every game with the switch on; the pause only in a watched one (waitWhilePaused).
+	if(!reasonsJson.empty())
+	{
+		if(!obFeed_.is_open())
+		{
+			const std::string dir = omniDir();
+			if(!dir.empty())
+				obFeed_.open(dir + "\\observer-" + playerID.toString() + ".jsonl", std::ios::out | std::ios::trunc);
+		}
+		if(obFeed_.is_open())
+			obFeed_ << reasonsJson << "\n" << std::flush;
+	}
+	// The narration the legacy loop sends after each move, sent here for the v2 engine (on the turn thread, as flushNarration needs);
+	// nothing happens outside a watched game (narrate_ and chat_ are off in every headless game).
+	if(narrate_)
+	{
+		{
+			std::lock_guard lock(narrateMutex_);
+			narrateHero_ = hero ? hero->getNameTranslated() : std::string();
+		}
+		flushNarration();
+	}
+	waitWhilePaused(hero ? hero->getNameTranslated() : std::string("a hero"));
 }
 
 void OmniAI::flushNarration()
