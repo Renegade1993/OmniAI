@@ -84,8 +84,10 @@ struct Settings
 	/// first, never more than `maxHeroes`.
 	int baseHeroes = 3;
 	int maxHeroes = 5;
-	/// Switches from the parameter file (keys "sw_<name>"), off unless set:
-	/// each parked candidate behind one, so one binary plays every arm.
+	/// Switches from the parameter file (keys "sw_<name>"): each parked candidate
+	/// behind one, so one binary plays every arm. Off unless set, except the six
+	/// of the best known configuration (S465: SP, CG, OB, NR, DW, DL), which are
+	/// on unless the file sets them to 0.
 	std::map<std::string, int> switches;
 	bool on(const std::string & name) const
 	{

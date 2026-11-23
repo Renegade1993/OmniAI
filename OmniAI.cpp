@@ -779,7 +779,8 @@ void OmniAI::initGameInterface(std::shared_ptr<Environment> ENV, std::shared_ptr
 		if(!(which && std::string(which) == "1"))
 		{
 			// The parameter file (October 12th, plan task 1): params.json in
-			// the OmniAI folder; none means BI's values. Its hash goes in the
+			// the OmniAI folder; none means BI's values with the six switches of
+			// S465 on (engine\Engine.cpp, loadSettings). Its hash goes in the
 			// header so every game's record names its configuration.
 			const std::string dir = omniDir();
 			std::string hash, note;

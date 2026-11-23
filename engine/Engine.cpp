@@ -101,6 +101,11 @@ Settings loadSettings(const std::string & path, std::string & hash, std::string 
 	const std::vector<std::pair<const char *, int *>> ints = {
 		{"onwardRadius", &s.onwardRadius}, {"maxPasses", &s.maxPasses}, {"baseHeroes", &s.baseHeroes},
 		{"maxHeroes", &s.maxHeroes}};
+	// S465 (K 2026-11-22: "It should ship with whatever the best switch configuration is"): the best known
+	// configuration is the built-in default, the six switches of the benchmark arm BS (SP, CG, OB, NR, DW, DL).
+	// A parameter file still turns any of them off with "sw_<name>": 0; with no file OmniAI plays BS.
+	for(const char * name : {"SP", "CG", "OB", "NR", "DW", "DL"})
+		s.switches[name] = 1;
 	std::string set, unknown, text;
 	bool haveFile = false;
 	if(!path.empty())
