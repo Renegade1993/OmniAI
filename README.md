@@ -8,12 +8,13 @@ It weighs every object on the map against the guard in front of it before sendin
 its optional Learning add-on it remembers between games what things turned out to be worth.
 
 OmniAI is still much weaker than the game's standard computer opponent and loses most games against
-it. The current download is version 0.1.0 from September 27th; later work is not released yet.
+it. The current download is version 0.2.3 from November 27th, a mod for Dead Man's Boots beta 19.10:
+install it from the launcher's mod list. Its source is on the `release-0.2.3` branch and the `v0.2.3` tag.
 
 ## Known problems and in construction
 
 Built is approximate: how much of the feature exists and has been seen working in a real game. The
-table describes OmniAI as it plays in testing now; the 0.1.0 download is September's build.
+table describes OmniAI as it plays in testing now; the 0.2.3 download is November 27th's build.
 
 | Feature | Status | Built |
 |---|---|---|
@@ -62,8 +63,9 @@ The unit tests build as `omniai_tests` in the same tree; `run_tests.ps1` runs th
 OmniAI needs a VCMI 1.7.5 install, and the installer from the Releases page adds it to the VCMI you
 already have.
 
-The latest release carries a ready installer: download `OmniAI-0.1.0-installer.zip` from
-[Releases](https://github.com/Renegade1993/OmniAI/releases/latest), unzip it, close VCMI and run
+Version 0.1.0 carries a ready installer for stock VCMI (later versions are mods for Dead Man's Boots):
+download `OmniAI-0.1.0-installer.zip` from
+[its release](https://github.com/Renegade1993/OmniAI/releases/tag/v0.1.0), unzip it, close VCMI and run
 `Install OmniAI.bat`. `installer/README.txt` covers the installer, which copies the plugin into a
 VCMI install and adds the OmniAI entry to the mod launcher.
 
