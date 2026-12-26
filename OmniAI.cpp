@@ -966,6 +966,17 @@ void OmniAI::maybeEndTurn()
 	{
 		if(!endTurnPending_ || !cb)
 			return;
+		// S764: beaten at the end of its own turn (seven days without a town) a player is told that it lost, and never that its turn is over:
+		// every refusal of the next EndTurn sent another, 1,684 of them in 52 seconds, until the game ended. There is no turn left to end.
+		if(cb->getPlayerStatus(playerID) != EPlayerStatus::INGAME)
+		{
+			endTurnPending_ = false;
+			endTurnAgain_.store(false);
+			endTurnHeldSince_.store(0);
+			if(decisionLog_)
+				decisionLog_->line("   END TURN: beaten, nothing more is asked");
+			return;
+		}
 		// sw_NR: a query or a battle can open between the check above and this task (K's watch game, day 20: the end turn went
 		// out with a level-up query open and was refused). Wait for it, at most 30 s, the game state lock let go as move() does.
 		if(sw("NR"))
