@@ -89,6 +89,7 @@ public:
 	// CGameInterface
 	void initGameInterface(std::shared_ptr<Environment> ENV, std::shared_ptr<CCallback> CB) override;
 	void yourTurn(QueryID queryID) override;
+	void finish() override;
 	void heroGotLevel(const CGHeroInstance *hero, PrimarySkill pskill,
 		std::vector<SecondarySkill> &skills, QueryID queryID) override;
 	void commanderGotLevel(const CCommanderInstance * commander,
@@ -320,6 +321,9 @@ private:
 	std::condition_variable taskCv_;
 	std::deque<std::pair<const char *, std::function<void()>>> tasks_;
 	bool stopping_ = false;
+	// Set by finish(): the game closes or a player takes this seat back. The waits of a turn end on it, and the turn itself between two heroes.
+	std::atomic<bool> finishing_{false};
+	void stopIfFinishing() const;
 	void maybeEndTurn();
 	void answerQuery(QueryID queryID, int selection);
 

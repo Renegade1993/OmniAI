@@ -583,6 +583,19 @@ OmniAI::~OmniAI()
 			w.join();
 }
 
+// The client calls this before it closes a game, and DMB before a player gets this seat back; both Nullkillers stop their turn here too. Without
+// it move() waited 25 s for a fight that could no longer end, and the closing game waited for this turn (S764).
+void OmniAI::finish()
+{
+	finishing_.store(true);
+}
+
+void OmniAI::stopIfFinishing() const
+{
+	if(finishing_.load())
+		throw TerminationRequestedException();
+}
+
 /**
  * Queue work for the AI's own thread.
  *
@@ -984,7 +997,7 @@ void OmniAI::maybeEndTurn()
 		{
 			auto busy = [this]{ return battlesActive_.load() > 0 || openQueries_.load() > 0; };
 			auto wait = [&]{
-				for(int i = 0; i < 600 && busy(); ++i)
+				for(int i = 0; i < 600 && busy() && !finishing_.load(); ++i)
 					std::this_thread::sleep_for(std::chrono::milliseconds(50));
 			};
 			if(busy())
@@ -1001,7 +1014,7 @@ void OmniAI::maybeEndTurn()
 			}
 		}
 		// The NR+DW stack (October 24th): sw_NR's wait first, then sw_DW's one end turn in flight; each alone plays as its own branch.
-		if(!endTurnPending_ || !cb)
+		if(!endTurnPending_ || !cb || finishing_.load())
 			return;
 		if(!sw("DW"))
 		{
@@ -1476,6 +1489,7 @@ void OmniAI::runTurn()
 		bool progressed = false;
 		for(const ObjectInstanceID & id : heroIds)
 		{
+			stopIfFinishing();
 			const CGHeroInstance * hero = cb->getHero(id);
 			if(!hero || hero->movementPointsRemaining() <= 0)
 				continue;
@@ -7101,8 +7115,9 @@ bool OmniAI::walk(const CGHeroInstance * hero, const std::vector<int3> & steps,
 	// on the wire. Wait briefly for the answer to land. The wait is bounded:
 	// a leaked count costs a few seconds of latency, never a hang, and the
 	// worker pool (4 threads) answers the query on a different thread.
-	for(int i = 0; i < 60 && openQueries_.load() > 0; ++i)
+	for(int i = 0; i < 60 && openQueries_.load() > 0 && !finishing_.load(); ++i)
 		std::this_thread::sleep_for(std::chrono::milliseconds(50));
+	stopIfFinishing();
 
 	// A hostile tile on the way is a fight whether the walk meant it or
 	// not: stepping onto a monster or an enemy object starts combat at
@@ -13200,6 +13215,7 @@ void OmniAI::logDetail(const std::string & text)
 
 std::shared_ptr<const CPathsInfo> OmniAI::paths(const CGHeroInstance * hero)
 {
+	stopIfFinishing();
 	if(!pathCache_ || !hero)
 		return nullptr;
 	return pathCache_->getPathsInfo(hero);
@@ -13255,7 +13271,7 @@ bool OmniAI::move(const CGHeroInstance * hero, const std::vector<int3> & steps)
 	if(openQueries_.load() > 0 || marked())
 	{
 		auto wait = [&]{
-			for(int i = 0; i < 400 && (openQueries_.load() > 0 || marked()); ++i)
+			for(int i = 0; i < 400 && (openQueries_.load() > 0 || marked()) && !finishing_.load(); ++i)
 				std::this_thread::sleep_for(std::chrono::milliseconds(50));
 		};
 		if(workerHoldsGameState)
@@ -13265,6 +13281,7 @@ bool OmniAI::move(const CGHeroInstance * hero, const std::vector<int3> & steps)
 		}
 		else
 			wait();
+		stopIfFinishing();
 		if(openQueries_.load() == 0 && marked())
 		{
 			logLine("   V2 STALE marks cleared after a 20 s wait, code " + std::to_string(openQueryCount()));
@@ -13410,6 +13427,7 @@ void OmniAI::setMainHero(int32_t heroId)
 
 void OmniAI::townPhase(bool firstOfDay)
 {
+	stopIfFinishing();
 	if(!cb)
 		return;
 	if(firstOfDay)
