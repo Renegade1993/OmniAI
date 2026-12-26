@@ -1041,6 +1041,30 @@ void OmniAI::maybeEndTurn()
 	});
 }
 
+// S764: a throw in the work of a window left the server's question open: the server refused every end of the turn after it and all players waited
+// for ever. The question is answered in any case; only a termination (the game closes, a player takes the seat back) goes on up, unanswered.
+template<typename Work, typename Answer>
+static void workThenAnswer(const char * window, const Work & work, const Answer & answer)
+{
+	try
+	{
+		work();
+	}
+	catch(const TerminationRequestedException &)
+	{
+		throw;
+	}
+	catch(const std::exception & e)
+	{
+		logAi->error("OmniAI: %s failed: %s; its question is answered all the same", window, e.what());
+	}
+	catch(...)
+	{
+		logAi->error("OmniAI: %s failed with an unknown exception; its question is answered all the same", window);
+	}
+	answer();
+}
+
 void OmniAI::answerQuery(QueryID queryID, int selection)
 {
 	// QueryID(-1) marks a non-real query (Nullkiller convention): no reply.
@@ -12308,11 +12332,14 @@ void OmniAI::showRecruitmentDialog(const CGDwelling *dwelling, const CArmedInsta
 	const ObjectInstanceID dstId = dst ? dst->id : ObjectInstanceID();
 	executeAsync("recruitDialog", [this, dwellId, dstId, queryID]
 	{
-		const auto * d = dynamic_cast<const CGDwelling *>(cb->getObj(dwellId, false));
-		const auto * t = dynamic_cast<const CArmedInstance *>(cb->getObj(dstId, false));
-		if(d && t)
-			recruitFromDwelling(d, t);
-		answerQuery(queryID, 0);
+		workThenAnswer("recruitDialog", [&]
+		{
+			const auto * d = dynamic_cast<const CGDwelling *>(cb->getObj(dwellId, false));
+			const auto * t = dynamic_cast<const CArmedInstance *>(cb->getObj(dstId, false));
+			if(d && t)
+				recruitFromDwelling(d, t);
+		},
+		[&]{ answerQuery(queryID, 0); });
 	});
 }
 
@@ -12566,47 +12593,50 @@ void OmniAI::showMarketWindow(const IMarket * market, const CGHeroInstance * vis
 	openQueries_.fetch_add(1);
 	executeAsync("marketWindow", [this, market, visitor, queryID]
 	{
-		// A trading post's fixed rate beats our own marketplaces until we own
-		// about six of them. When the burner stops at one, sell the surplus
-		// it is passing for gold rather than closing the window on the better
-		// rate. Everything else closes as before.
-		const auto * post = dynamic_cast<const CGMarket *>(market);
-		if(post && visitor && visitor->tempOwner == playerID
-			&& visitor->id.getNum() == collectorHeroId_ && cb)
+		workThenAnswer("marketWindow", [&]
 		{
-			int bestMarket = 0;
-			for(const CGTownInstance * town : cb->getTownsInfo())
-				if(town && town->tempOwner == playerID)
-					bestMarket = std::max(bestMarket, town->getMarketEfficiency());
-			if(post->getMarketEfficiency() > bestMarket)
+			// A trading post's fixed rate beats our own marketplaces until we own
+			// about six of them. When the burner stops at one, sell the surplus
+			// it is passing for gold rather than closing the window on the better
+			// rate. Everything else closes as before.
+			const auto * post = dynamic_cast<const CGMarket *>(market);
+			if(post && visitor && visitor->tempOwner == playerID
+				&& visitor->id.getNum() == collectorHeroId_ && cb)
 			{
-				// Keep double what "enough for now" is, sell the rest.
-				static const EGameResID SURPLUS_RES[] = {
-					EGameResID::WOOD, EGameResID::ORE, EGameResID::MERCURY,
-					EGameResID::SULFUR, EGameResID::CRYSTAL, EGameResID::GEMS };
-				static const int KEEP[] = {40, 40, 20, 20, 20, 20};
-				std::vector<TradeItemSell> sell;
-				std::vector<TradeItemBuy> buy;
-				std::vector<ui32> amounts;
-				for(size_t i = 0; i < sizeof(SURPLUS_RES) / sizeof(SURPLUS_RES[0]); ++i)
+				int bestMarket = 0;
+				for(const CGTownInstance * town : cb->getTownsInfo())
+					if(town && town->tempOwner == playerID)
+						bestMarket = std::max(bestMarket, town->getMarketEfficiency());
+				if(post->getMarketEfficiency() > bestMarket)
 				{
-					const int surplus = cb->getResourceAmount(SURPLUS_RES[i]) - KEEP[i];
-					if(surplus <= 0)
-						continue;
-					sell.push_back(TradeItemSell(GameResID(SURPLUS_RES[i])));
-					buy.push_back(TradeItemBuy(GameResID(EGameResID::GOLD)));
-					amounts.push_back(ui32(surplus));
-				}
-				if(!sell.empty())
-				{
-					decisionLog_->line("  TRADE at " + post->getObjectName()
-						+ ": surplus into gold");
-					cb->trade(post->id, EMarketMode::RESOURCE_RESOURCE,
-						sell, buy, amounts, visitor);
+					// Keep double what "enough for now" is, sell the rest.
+					static const EGameResID SURPLUS_RES[] = {
+						EGameResID::WOOD, EGameResID::ORE, EGameResID::MERCURY,
+						EGameResID::SULFUR, EGameResID::CRYSTAL, EGameResID::GEMS };
+					static const int KEEP[] = {40, 40, 20, 20, 20, 20};
+					std::vector<TradeItemSell> sell;
+					std::vector<TradeItemBuy> buy;
+					std::vector<ui32> amounts;
+					for(size_t i = 0; i < sizeof(SURPLUS_RES) / sizeof(SURPLUS_RES[0]); ++i)
+					{
+						const int surplus = cb->getResourceAmount(SURPLUS_RES[i]) - KEEP[i];
+						if(surplus <= 0)
+							continue;
+						sell.push_back(TradeItemSell(GameResID(SURPLUS_RES[i])));
+						buy.push_back(TradeItemBuy(GameResID(EGameResID::GOLD)));
+						amounts.push_back(ui32(surplus));
+					}
+					if(!sell.empty())
+					{
+						decisionLog_->line("  TRADE at " + post->getObjectName()
+							+ ": surplus into gold");
+						cb->trade(post->id, EMarketMode::RESOURCE_RESOURCE,
+							sell, buy, amounts, visitor);
+					}
 				}
 			}
-		}
-		answerQuery(queryID, 0);
+		},
+		[&]{ answerQuery(queryID, 0); });
 	});
 }
 
@@ -12628,26 +12658,29 @@ void OmniAI::showTavernWindow(const CGObjectInstance * object, const CGHeroInsta
 	const FactionID visitorFaction = visitor ? visitor->getFactionID() : FactionID::NONE;
 	executeAsync("tavern", [this, tavernId, queryID, visitorFaction]
 	{
-		const CGObjectInstance * tavern = cb->getObj(tavernId, false);
-		if(tavern)
+		workThenAnswer("tavern", [&]
 		{
-			const auto heroes = cb->getAvailableHeroes(tavern);
-			const int gold = cb->getResourceAmount(EGameResID::GOLD);
-			if(heroes.empty())
-				decisionLog_->detail("tavern had no heroes on offer");
-			else if(gold < GameConstants::HERO_GOLD_COST)
-				decisionLog_->detail(
-					"tavern: cannot afford a hero, " + std::to_string(gold) + " gold");
-			else
+			const CGObjectInstance * tavern = cb->getObj(tavernId, false);
+			if(tavern)
 			{
-				const CGHeroInstance * pick = bestHireOffer(heroes, visitorFaction, sw("MH"));
-				decisionLog_->line("  hiring a second hero at the tavern: "
-					+ pick->getNameTranslated() + " with army "
-					+ std::to_string(uint64_t(pick->getArmyStrength())));
-				cb->recruitHero(tavern, pick);
+				const auto heroes = cb->getAvailableHeroes(tavern);
+				const int gold = cb->getResourceAmount(EGameResID::GOLD);
+				if(heroes.empty())
+					decisionLog_->detail("tavern had no heroes on offer");
+				else if(gold < GameConstants::HERO_GOLD_COST)
+					decisionLog_->detail(
+						"tavern: cannot afford a hero, " + std::to_string(gold) + " gold");
+				else
+				{
+					const CGHeroInstance * pick = bestHireOffer(heroes, visitorFaction, sw("MH"));
+					decisionLog_->line("  hiring a second hero at the tavern: "
+						+ pick->getNameTranslated() + " with army "
+						+ std::to_string(uint64_t(pick->getArmyStrength())));
+					cb->recruitHero(tavern, pick);
+				}
 			}
-		}
-		answerQuery(queryID, 0);
+		},
+		[&]{ answerQuery(queryID, 0); });
 	});
 }
 
@@ -12657,31 +12690,34 @@ void OmniAI::heroExchangeStarted(ObjectInstanceID hero1, ObjectInstanceID hero2,
 	openQueries_.fetch_add(1);
 	executeAsync("heroExchange", [this, hero1, hero2, queryID]
 	{
-		// Two of our heroes are standing together. Until now this answered
-		// "dismiss" and nothing moved between them, so a support hero could
-		// walk a week of recruits across the map, meet the field hero, and
-		// hand over nothing.
-		const CGHeroInstance * a = cb->getHero(hero1);
-		const CGHeroInstance * b = cb->getHero(hero2);
-		if(a && b && a->tempOwner == playerID && b->tempOwner == playerID)
+		workThenAnswer("heroExchange", [&]
 		{
-			const CGHeroInstance * field =
-				(a->id.getNum() == fieldHeroId_) ? a
-				: (b->id.getNum() == fieldHeroId_) ? b : nullptr;
-			const CGHeroInstance * carrier = (field == a) ? b : (field == b) ? a : nullptr;
-			if(field && carrier)
-				handOver(carrier, field);
-			else if(!field)
+			// Two of our heroes are standing together. Until now this answered
+			// "dismiss" and nothing moved between them, so a support hero could
+			// walk a week of recruits across the map, meet the field hero, and
+			// hand over nothing.
+			const CGHeroInstance * a = cb->getHero(hero1);
+			const CGHeroInstance * b = cb->getHero(hero2);
+			if(a && b && a->tempOwner == playerID && b->tempOwner == playerID)
 			{
-				// Neither is the field hero: pool onto the stronger. Two
-				// couriers held a seal apart for eleven days in R7l3c Twins
-				// r01 (4641 and 2317 against a 3762 guard) while the field
-				// hero sat outside with 3828; a meeting used to move nothing.
-				const bool aStronger = a->getArmyStrength() >= b->getArmyStrength();
-				handOver(aStronger ? b : a, aStronger ? a : b);
+				const CGHeroInstance * field =
+					(a->id.getNum() == fieldHeroId_) ? a
+					: (b->id.getNum() == fieldHeroId_) ? b : nullptr;
+				const CGHeroInstance * carrier = (field == a) ? b : (field == b) ? a : nullptr;
+				if(field && carrier)
+					handOver(carrier, field);
+				else if(!field)
+				{
+					// Neither is the field hero: pool onto the stronger. Two
+					// couriers held a seal apart for eleven days in R7l3c Twins
+					// r01 (4641 and 2317 against a 3762 guard) while the field
+					// hero sat outside with 3828; a meeting used to move nothing.
+					const bool aStronger = a->getArmyStrength() >= b->getArmyStrength();
+					handOver(aStronger ? b : a, aStronger ? a : b);
+				}
 			}
-		}
-		answerQuery(queryID, 0);
+		},
+		[&]{ answerQuery(queryID, 0); });
 	});
 }
 
