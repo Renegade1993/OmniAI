@@ -40,6 +40,7 @@
 #include "CRandomGenerator.h"
 #include "constants/StringConstants.h"
 #include "CConfigHandler.h"
+#include "ConditionalWait.h"
 #include "json/JsonNode.h"
 #include "mapObjects/CGHeroInstance.h"
 #include "mapObjects/CGObjectInstance.h"
@@ -1077,6 +1078,12 @@ void OmniAI::yourTurn(QueryID queryID)
 		{
 			answerQuery(queryID, 0);
 			runTurn();
+		}
+		catch(const TerminationRequestedException &)
+		{
+			// The game is closing, or a player takes this seat back: nothing more is asked, as Nullkiller ends its turn too.
+			logAi->debug("OmniAI: the turn was terminated, it ends without endTurn");
+			return;
 		}
 		catch(const std::exception & e)
 		{
