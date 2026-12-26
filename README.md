@@ -8,13 +8,14 @@ It weighs every object on the map against the guard in front of it before sendin
 its optional Learning add-on it remembers between games what things turned out to be worth.
 
 OmniAI is still much weaker than the game's standard computer opponent and loses most games against
-it. The current download is version 0.2.3 from November 27th, a mod for Dead Man's Boots beta 19.10:
-install it from the launcher's mod list. Its source is on the `release-0.2.3` branch and the `v0.2.3` tag.
+it. The current download is version 0.2.4, a mod for Dead Man's Boots beta 19.12 or newer: install it
+from the launcher's mod list. Its source is on the `v0.2.4` tag.
 
 ## Known problems and in construction
 
 Built is approximate: how much of the feature exists and has been seen working in a real game. The
-table describes OmniAI as it plays in testing now; the 0.2.3 download is November 27th's build.
+table describes OmniAI as it plays in testing now; the 0.2.4 download plays like 0.2.3 from November
+27th, with faults mended.
 
 | Feature | Status | Built |
 |---|---|---|
