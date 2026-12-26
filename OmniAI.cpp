@@ -1065,8 +1065,27 @@ void OmniAI::yourTurn(QueryID queryID)
 	// happen here. Both steps go to the worker, in order.
 	executeAsync("yourTurn", [this, queryID]
 	{
-		answerQuery(queryID, 0);
-		runTurn();
+		// S764: a throw in the turn ended this task before endTurn, so the turn was never given back and every player waited for ever.
+		// What was planned for the rest of the day is lost, the game goes on.
+		auto failed = [this](const char * what)
+		{
+			logAi->error("OmniAI: the turn failed: %s; it is given back", what);
+			if(decisionLog_)
+				decisionLog_->line(std::string("   TURN FAILED: ") + what + ", given back");
+		};
+		try
+		{
+			answerQuery(queryID, 0);
+			runTurn();
+		}
+		catch(const std::exception & e)
+		{
+			failed(e.what());
+		}
+		catch(...)
+		{
+			failed("unknown exception");
+		}
 		endTurnPending_ = true;
 		maybeEndTurn();
 	});
