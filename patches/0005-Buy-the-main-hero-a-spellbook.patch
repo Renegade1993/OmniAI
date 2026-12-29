@@ -1,0 +1,83 @@
+From: OmniAI <omniai@localhost>
+Subject: [PATCH 5/5] Buy the main hero a spellbook
+
+A main hero of a might class never got a book and so never cast a spell. It now buys one in a town with a mage guild, before the troops, unless the gold is saved for a building.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+
+diff --git a/OmniAI.cpp b/OmniAI.cpp
+--- a/OmniAI.cpp
++++ b/OmniAI.cpp
+@@ -12768,0 +12769 @@
++		buyBook(t, h);
+@@ -12774,0 +12776,21 @@
++void OmniAI::buyBook(const CGTownInstance * town, const CGHeroInstance * hero)
++{
++	// Without a book a hero casts nothing, whatever the guild teaches: the
++	// might classes start without one.
++	if(!cb || !town || !hero || hero->id.getNum() != fieldHeroId_)
++		return;
++	const ObjectInstanceID townId = town->id, heroId = hero->id;
++	std::unique_lock<std::recursive_mutex> armyLock(armyMutex_, std::defer_lock);
++	if(sw("NR") && lockArmy(armyLock))
++	{
++		town = dynamic_cast<const CGTownInstance *>(cb->getObj(townId, false));
++		hero = cb->getHero(heroId);
++	}
++	if(!town || !hero || town->tempOwner != playerID || hero->tempOwner != playerID || hero->getVisitedTown() != town
++		|| hero->hasSpellbook() || !town->hasBuilt(BuildingID::MAGES_GUILD_1)
++		|| cb->getResourceAmount(EGameResID::GOLD) - buildReserveCached_.load() < GameConstants::SPELLBOOK_GOLD_COST)
++		return;
++	cb->buyArtifact(hero, ArtifactID::SPELLBOOK);
++	decisionLog_->line("  SPELLBOOK for " + hero->getNameTranslated() + " in " + town->getNameTranslated());
++}
++
+@@ -12925,0 +12948 @@
++			buyBook(town, buyer);
+diff --git a/OmniAI.h b/OmniAI.h
+--- a/OmniAI.h
++++ b/OmniAI.h
+@@ -432,0 +433,2 @@
++	/// A spellbook for the main hero from the town it stands in, if it has none and the gold is not saved for a building.
++	void buyBook(const CGTownInstance * town, const CGHeroInstance * hero);
+diff --git a/tests/PlayTests.h b/tests/PlayTests.h
+--- a/tests/PlayTests.h
++++ b/tests/PlayTests.h
+@@ -225,0 +226,31 @@
++
++	static void spellbook()
++	{
++		fake::Game game;
++		OmniAI ai;
++		seat(ai, game);
++		auto * town = game.add<CGTownInstance>(0, int3(6, 6, 0), Obj::TOWN);
++		auto * hero = game.add<CGHeroInstance>(0, int3(6, 6, 0), Obj::HERO);
++		game.add<CGHeroInstance>(0, int3(9, 9, 0), Obj::HERO);
++		town->setVisitingHero(hero);
++		auto & gold = game.state->players.at(PlayerColor(0)).resources[EGameResID::GOLD];
++		auto buys = [&]
++		{
++			game.cb->bought.clear();
++			ai.recruitInAllTowns();
++			return game.cb->bought.size() == 1 && game.cb->bought.front() == ArtifactID(ArtifactID::SPELLBOOK);
++		};
++		ai.fieldHeroId_ = hero->id.getNum();
++		gold = 2000;
++		CHECK(!buys(), "spellbook: none without a mage guild");
++		town->addBuilding(BuildingID::MAGES_GUILD_1);
++		CHECK(buys(), "spellbook: the main hero buys one in a town with a mage guild");
++		gold = 499;
++		CHECK(!buys(), "spellbook: not without the gold");
++		gold = 2000;
++		ai.buildReserveCached_.store(1600);
++		CHECK(!buys(), "spellbook: not from what a building is saved for");
++		ai.buildReserveCached_.store(0);
++		ai.fieldHeroId_ = -1;
++		CHECK(!buys(), "spellbook: not for another hero");
++	}
+diff --git a/tests/test_main.cpp b/tests/test_main.cpp
+--- a/tests/test_main.cpp
++++ b/tests/test_main.cpp
+@@ -533,0 +534 @@
++		OmniAITest::spellbook();

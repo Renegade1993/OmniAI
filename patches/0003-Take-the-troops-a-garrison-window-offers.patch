@@ -1,0 +1,215 @@
+From: OmniAI <omniai@localhost>
+Subject: [PATCH 3/5] Take the troops a garrison window offers
+
+The window was closed at once, so troops that joined or were a reward were lost. The hero now takes them, strongest first: onto the same kind, into a free slot, or in place of a weaker stack. The window is always answered. Garrisons of our own stay as they are, since nobody loses them.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+
+diff --git a/OmniAI.cpp b/OmniAI.cpp
+--- a/OmniAI.cpp
++++ b/OmniAI.cpp
+@@ -22,0 +23 @@
++#include "engine/TakeTroops.h"
+@@ -11518 +11519,62 @@
+-	executeAsync("garrisonDialog", [this, queryID]{ answerQuery(queryID, 0); });
++	// Troops that join or are a reward belong to nobody, and what is left in the window is lost. A garrison of ours loses
++	// nothing by staying, so it stays as it is.
++	const bool take = up && down && removableUnits && up->tempOwner == PlayerColor::UNFLAGGABLE && down->tempOwner == playerID;
++	const ObjectInstanceID offer = up ? up->id : ObjectInstanceID();
++	const ObjectInstanceID heroId = down ? down->id : ObjectInstanceID();
++	executeAsync("garrisonDialog", [this, take, offer, heroId, queryID]
++	{
++		workThenAnswer("garrisonDialog", [&]
++		{
++			if(take)
++				takeTroops(offer, heroId);
++		},
++		[&]{ answerQuery(queryID, 0); });
++	});
++}
++
++void OmniAI::takeTroops(ObjectInstanceID offer, ObjectInstanceID heroId)
++{
++	using What = omniai::v2::TakeStep::What;
++	std::unique_lock<std::recursive_mutex> armyLock(armyMutex_, std::defer_lock);
++	if(sw("NR"))
++		lockArmy(armyLock);
++	auto stacksOf = [](const CArmedInstance * army)
++	{
++		std::vector<omniai::v2::ArmyStack> out;
++		for(const auto & e : army->Slots())
++			if(e.second && e.second->getCreature())
++				out.push_back({e.first.getNum(), e.second->getCreature()->getId().getNum(),
++					double(e.second->getCount()) * double(std::max(0, e.second->getCreature()->getAIValue()))});
++		return out;
++	};
++	std::vector<omniai::v2::ArmyStack> offered, carried;
++	int moved = 0;
++	for(int guard = 0; guard < 3 * GameConstants::ARMY_SIZE; ++guard)
++	{
++		// Read anew each time: every request rewrites both armies.
++		const auto * from = dynamic_cast<const CArmedInstance *>(cb->getObj(offer, false));
++		const CGHeroInstance * hero = cb->getHero(heroId);
++		if(!from || !hero)
++			break;
++		const auto theirs = stacksOf(from), ours = stacksOf(hero);
++		if(guard > 0 && theirs == offered && ours == carried)
++			break;   // refused: it would be refused again
++		offered = theirs;
++		carried = ours;
++		const omniai::v2::TakeStep step = omniai::v2::takeStep(theirs, ours, GameConstants::ARMY_SIZE);
++		if(step.what == What::Nothing)
++			break;
++		if(step.what == What::Tidy)
++		{
++			cb->mergeStacks(hero, hero, SlotID(step.from), SlotID(step.to));
++			continue;
++		}
++		if(step.what == What::Merge)
++			cb->mergeStacks(from, hero, SlotID(step.from), SlotID(step.to));
++		else
++			cb->swapCreatures(from, hero, SlotID(step.from), SlotID(step.to));
++		++moved;
++	}
++	if(moved)
++		if(const CGHeroInstance * hero = cb->getHero(heroId))
++			decisionLog_->line("  JOINED " + std::to_string(moved) + " stack(s) to " + hero->getNameTranslated());
+diff --git a/OmniAI.h b/OmniAI.h
+--- a/OmniAI.h
++++ b/OmniAI.h
+@@ -426,0 +427,2 @@
++	/// The troops of an open garrison window onto the hero, the best first.
++	void takeTroops(ObjectInstanceID offer, ObjectInstanceID heroId);
+diff --git a/engine/TakeTroops.h b/engine/TakeTroops.h
+new file mode 100644
+--- /dev/null
++++ b/engine/TakeTroops.h
+@@ -0,0 +1,66 @@
++// TakeTroops.h, part of the OmniAI VCMI plugin.
++//
++// The troops an open garrison window offers a hero: the next stack to move. Kept apart from the shell so the unit tests can
++// check it.
++#pragma once
++
++#include <vector>
++
++namespace omniai::v2
++{
++
++struct ArmyStack
++{
++	int slot = -1;
++	int kind = -1;
++	double value = 0.0;
++	bool operator==(const ArmyStack & o) const { return slot == o.slot && kind == o.kind && value == o.value; }
++};
++
++struct TakeStep
++{
++	enum class What { Nothing, Merge, Move, Tidy, Swap };
++	What what = What::Nothing;
++	int from = -1;   // a slot of the window; for Tidy one of the hero's
++	int to = -1;     // a slot of the hero
++};
++
++/// The strongest stack first: onto its own kind, else into a free slot, else into one freed by joining two stacks of one
++/// kind, else against the hero's weakest stack when it is worth more.
++inline TakeStep takeStep(const std::vector<ArmyStack> & offered, const std::vector<ArmyStack> & hero, int slots)
++{
++	using What = TakeStep::What;
++	const ArmyStack * best = nullptr;
++	for(const ArmyStack & s : offered)
++	{
++		for(const ArmyStack & h : hero)
++			if(h.kind == s.kind)
++				return {What::Merge, s.slot, h.slot};
++		if(!best || s.value > best->value)
++			best = &s;
++	}
++	if(!best)
++		return {};
++	for(int slot = 0; slot < slots; ++slot)
++	{
++		bool used = false;
++		for(const ArmyStack & h : hero)
++			used = used || h.slot == slot;
++		if(!used)
++			return {What::Move, best->slot, slot};
++	}
++	const ArmyStack * weakest = nullptr;
++	for(const ArmyStack & h : hero)
++	{
++		for(const ArmyStack & twin : hero)
++			if(twin.slot != h.slot && twin.kind == h.kind)
++				return {What::Tidy, twin.slot, h.slot};
++		if(!weakest || h.value < weakest->value)
++			weakest = &h;
++	}
++	if(weakest && best->value > weakest->value)
++		return {What::Swap, best->slot, weakest->slot};
++	return {};
++}
++
++}
+diff --git a/tests/PlayTests.h b/tests/PlayTests.h
+--- a/tests/PlayTests.h
++++ b/tests/PlayTests.h
+@@ -8,0 +9 @@
++#include "../engine/TakeTroops.h"
+@@ -10,0 +12 @@
++#include "texts/MetaString.h"
+@@ -78,0 +81,47 @@
++
++	/// Opens a garrison window as the server does and waits for the answer.
++	static bool window(OmniAI & ai, const fake::Game & game, const CArmedInstance * offer, const CGHeroInstance * hero, bool removable)
++	{
++		const int before = game.cb->answered;
++		ai.showGarrisonDialog(offer, hero, removable, QueryID(7), MetaString());
++		for(int i = 0; i < 500 && game.cb->answered == before; ++i)
++			std::this_thread::sleep_for(std::chrono::milliseconds(10));
++		return game.cb->answered == before + 1;
++	}
++
++	static void garrisonWindow()
++	{
++		fake::Game game;
++		OmniAI ai;
++		seat(ai, game);
++		auto * hero = game.add<CGHeroInstance>(0, int3(2, 2, 0), Obj::HERO);
++		for(int i = 0; i < 7; ++i)
++			hero->setCreature(SlotID(i), CreatureID(i), 10);   // worth 100, 200 ... 700
++		auto * offer = game.add<CArmedInstance>(-1, int3(3, 2, 0), Obj::PANDORAS_BOX);
++		offer->tempOwner = PlayerColor::UNFLAGGABLE;
++		offer->setCreature(SlotID(0), CreatureID(9), 20);      // worth 2,000, a new kind
++		offer->setCreature(SlotID(1), CreatureID(3), 5);       // more of a kind it has
++		offer->setCreature(SlotID(2), CreatureID(8), 1);       // worth 90, less than any
++		CHECK(window(ai, game, offer, hero, false) && offer->stacksCount() == 3, "garrison window: answered, and nothing asked where nothing may be taken");
++		CHECK(window(ai, game, offer, hero, true), "garrison window: answered");
++		CHECK(hero->getStackCount(SlotID(3)) == 15 && hero->getCreature(SlotID(0)) && hero->getCreature(SlotID(0))->getId() == CreatureID(9),
++			"garrison window: like joins like and the strong stack takes the weakest's place");
++		CHECK(offer->stacksCount() == 2 && hero->stacksCount() == 7, "garrison window: only the two weakest stacks stay behind");
++
++		auto * town = game.add<CGTownInstance>(0, int3(6, 6, 0), Obj::TOWN, 100);
++		auto * other = game.add<CGHeroInstance>(0, int3(8, 8, 0), Obj::HERO, 1);
++		CHECK(window(ai, game, town, other, true) && town->stacksCount() == 1, "garrison window: troops of our own that nobody loses stay where they are");
++	}
++
++	static void takeTroopsRule()
++	{
++		using What = omniai::v2::TakeStep::What;
++		using omniai::v2::takeStep;
++		const std::vector<omniai::v2::ArmyStack> full = {{0, 1, 10.0}, {1, 2, 20.0}};
++		CHECK(takeStep({}, full, 2).what == What::Nothing, "take troops: nothing offered");
++		const auto free = takeStep({{4, 7, 5.0}, {5, 8, 6.0}}, full, 3);
++		CHECK(free.what == What::Move && free.from == 5 && free.to == 2, "take troops: the strongest into the free slot");
++		CHECK(takeStep({{4, 7, 5.0}}, full, 2).what == What::Nothing, "take troops: a weaker stack is left");
++		const auto tidy = takeStep({{4, 7, 5.0}}, {{0, 1, 10.0}, {1, 1, 20.0}}, 2);
++		CHECK(tidy.what == What::Tidy && tidy.from != tidy.to, "take troops: two stacks of one kind are joined to make room");
++	}
+diff --git a/tests/test_main.cpp b/tests/test_main.cpp
+--- a/tests/test_main.cpp
++++ b/tests/test_main.cpp
+@@ -529,0 +530,2 @@
++		OmniAITest::garrisonWindow();
++		OmniAITest::takeTroopsRule();

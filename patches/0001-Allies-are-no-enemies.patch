@@ -1,0 +1,416 @@
+From: OmniAI <omniai@localhost>
+Subject: [PATCH 1/5] Allies are no enemies
+
+In a team game an ally's heroes, towns and mines were jobs to attack or take, and the ally's armies counted as a threat to our towns. The engine now leaves an ally's objects out, and posture, threats and guarded tiles look at enemies only (engine/Sides.h).
+
+The unit tests now play the real shell and engine on a small made-up game (tests/FakeGame.h) without game data files.
+
+Steps 1a and 1b of README.md belong to this patch.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+
+diff --git a/CMakeLists.txt b/CMakeLists.txt
+--- a/CMakeLists.txt
++++ b/CMakeLists.txt
+@@ -192,0 +193,4 @@
++		OmniAI.cpp
++		engine/Engine.cpp
++		eval/CombatEvaluator.cpp
++		net/ActionDispatcher.cpp
+diff --git a/OmniAI.cpp b/OmniAI.cpp
+--- a/OmniAI.cpp
++++ b/OmniAI.cpp
+@@ -21,0 +22 @@
++#include "engine/Sides.h"
+@@ -7792 +7793 @@
+-		if(!obj || !obj->tempOwner.isValidPlayer() || obj->tempOwner == playerID)
++		if(!obj || !omniai::v2::isFoe(*cb, playerID, obj->tempOwner))
+@@ -8710,0 +8712,2 @@
++	if(omniai::v2::isAlly(*cb, playerID, obj->tempOwner))
++		return 0.0;
+@@ -9894,2 +9897,2 @@
+-				const bool hostile = obj->ID == Obj::MONSTER ||
+-					(obj->tempOwner.isValidPlayer() && obj->tempOwner != (hero ? hero->tempOwner : playerID))
++				const bool hostile = obj->ID == Obj::MONSTER
++					|| omniai::v2::isFoe(*cb, playerID, obj->tempOwner)
+@@ -9963,2 +9966 @@
+-					|| (onTile && obj->tempOwner.isValidPlayer()
+-						&& obj->tempOwner != (hero ? hero->tempOwner : playerID))
++					|| (onTile && omniai::v2::isFoe(*cb, playerID, obj->tempOwner))
+diff --git a/OmniAI.h b/OmniAI.h
+--- a/OmniAI.h
++++ b/OmniAI.h
+@@ -161,0 +162 @@
++	friend struct OmniAITest;
+diff --git a/engine/Engine.cpp b/engine/Engine.cpp
+--- a/engine/Engine.cpp
++++ b/engine/Engine.cpp
+@@ -10,0 +11 @@
++#include "Sides.h"
+@@ -544 +545 @@
+-		if(!obj)
++		if(!obj || isAlly(cb, me, obj->tempOwner))
+@@ -806,0 +808,2 @@
++	if(isAlly(host_.game(), me, obj->tempOwner))
++		return 0.0;
+diff --git a/engine/Engine.h b/engine/Engine.h
+--- a/engine/Engine.h
++++ b/engine/Engine.h
+@@ -29,0 +30,2 @@
++struct OmniAITest;   // the unit tests
++
+@@ -145,0 +148 @@
++	friend struct ::OmniAITest;
+diff --git a/engine/Sides.h b/engine/Sides.h
+new file mode 100644
+--- /dev/null
++++ b/engine/Sides.h
+@@ -0,0 +1,23 @@
++// Sides.h, part of the OmniAI VCMI plugin.
++//
++// Whose side another player is on. An ally's heroes, towns and mines cannot be attacked or taken: they are no jobs and no threat.
++#pragma once
++
++#include "../StdInc.h"
++#include "callback/IGameInfoCallback.h"
++
++namespace omniai::v2
++{
++
++inline bool isAlly(const IGameInfoCallback & game, PlayerColor me, PlayerColor other)
++{
++	return other.isValidPlayer() && other != me && game.getPlayerRelations(me, other) == PlayerRelations::ALLIES;
++}
++
++/// Another player we fight; neutral armies are not meant.
++inline bool isFoe(const IGameInfoCallback & game, PlayerColor me, PlayerColor other)
++{
++	return other.isValidPlayer() && other != me && game.getPlayerRelations(me, other) == PlayerRelations::ENEMIES;
++}
++
++}
+diff --git a/tests/FakeGame.h b/tests/FakeGame.h
+new file mode 100644
+--- /dev/null
++++ b/tests/FakeGame.h
+@@ -0,0 +1,241 @@
++// FakeGame.h, part of the OmniAI VCMI plugin.
++//
++// A small made-up game for the unit tests: a real game state with an open map, players, heroes and creatures, and no
++// game data files. FakeCallback stands in for the server.
++#pragma once
++
++#include "../StdInc.h"
++#include "CConfigHandler.h"
++#include "CCreatureHandler.h"
++#include "CPlayerState.h"
++#include "CSkillHandler.h"
++#include "GameLibrary.h"
++#include "GameSettings.h"
++#include "VCMIDirs.h"
++#include "callback/CCallback.h"
++#include "entities/ResourceTypeHandler.h"
++#include "entities/artifact/CArtHandler.h"
++#include "entities/faction/CFaction.h"
++#include "entities/faction/CTown.h"
++#include "entities/faction/CTownHandler.h"
++#include "entities/hero/CHeroHandler.h"
++#include "filesystem/CMemoryStream.h"
++#include "filesystem/Filesystem.h"
++#include "gameState/CGameState.h"
++#include "json/JsonNode.h"
++#include "mapObjects/CGHeroInstance.h"
++#include "mapObjects/CGTownInstance.h"
++#include "mapObjects/MiscObjects.h"
++#include "mapObjects/ObjectTemplate.h"
++#include "mapping/CMap.h"
++#include "modding/CModHandler.h"
++#include "spells/CSpellHandler.h"
++#include "spells/SpellSchoolHandler.h"
++#include "TerrainHandler.h"
++#include "texts/CGeneralTextHandler.h"
++
++#include <windows.h>
++#undef near
++#undef far
++#include <filesystem>
++#include <fstream>
++#include <functional>
++
++namespace fake
++{
++
++// Private data the game fills while it loads: a template argument may name it.
++template<typename Tag, typename Tag::type Member>
++struct Open
++{
++	friend typename Tag::type member(Tag) { return Member; }
++};
++struct StateMap { using type = std::unique_ptr<CMap> CGameState::*; friend type member(StateMap); };
++struct CreatureId { using type = CreatureID CCreature::*; friend type member(CreatureId); };
++struct CreatureValue { using type = ui32 CCreature::*; friend type member(CreatureValue); };
++template struct Open<StateMap, &CGameState::map>;
++template struct Open<CreatureId, &CCreature::idNumber>;
++template struct Open<CreatureValue, &CCreature::AIValue>;
++
++/// Stands in for the game's files: every config is empty, every text file blank lines.
++class NoFiles : public ISimpleResourceLoader
++{
++	std::string json_ = "{}", text_ = std::string(4000, '\n');
++public:
++	std::unique_ptr<CInputStream> load(const ResourcePath & name) const override
++	{
++		const std::string & s = name.getType() == EResType::JSON ? json_ : text_;
++		return std::make_unique<CMemoryStream>(reinterpret_cast<const ui8 *>(s.data()), si64(s.size()));
++	}
++	bool existsResource(const ResourcePath & name) const override { return name.getType() == EResType::JSON || name.getType() == EResType::TEXT; }
++	std::string getMountPoint() const override { return {}; }
++	void updateFilteredFiles(std::function<bool(const std::string &)>) override {}
++	std::unordered_set<ResourcePath> getFilteredFiles(std::function<bool(const ResourcePath &)>) const override { return {}; }
++	std::string getFullFileURI(const ResourcePath &) const override { return {}; }
++	std::time_t getLastWriteTime(const ResourcePath &) const override { return 0; }
++};
++
++/// The game library with creatures worth 10, 20, 30 ..., one kind of town without buildings and nothing else. False when the user folder is not beside the test program.
++inline bool library()
++{
++	if(LIBRARY)
++		return true;
++	wchar_t exe[MAX_PATH] = {};
++	GetModuleFileNameW(nullptr, exe, MAX_PATH);
++	const std::filesystem::path home = std::filesystem::path(exe).parent_path();
++	if(!std::filesystem::exists(home / "config" / "dirs.json"))
++	{
++		// A player's own folders stay out of the tests.
++		std::filesystem::create_directories(home / "config");
++		std::ofstream(home / "config" / "dirs.json") << "{ \"userDataPath\" : \"" << (home / "test-user").generic_string() << "\" }";
++	}
++	const std::filesystem::path user = VCMIDirs::get().userDataPath().wstring();
++	if(std::filesystem::weakly_canonical(user).wstring().rfind(std::filesystem::weakly_canonical(home).wstring(), 0) != 0)
++		return false;
++	auto & config = const_cast<JsonNode &>(settings.toJsonNode());
++	config["session"]["language"].String() = "english";
++	config["session"]["encoding"].String() = "CP1252";
++	config["general"]["language"].String() = "english";
++	CResourceHandler::initialize();
++	CResourceHandler::addFilesystem("data", "core", std::make_unique<NoFiles>());
++	LIBRARY = new GameLibrary();   // for the whole run, as in the game
++	LIBRARY->settingsHandler = std::make_unique<GameSettings>();
++	JsonNode rules;
++	rules["general"]["daysPerWeek"].Integer() = 7;
++	rules["general"]["weeksPerMonth"].Integer() = 4;
++	for(const int least : {0, 0, 1, 1})
++		rules["heroes"]["minimalPrimarySkills"].Vector().emplace_back(least);
++	rules["heroes"]["movementCostBase"].Integer() = 100;
++	rules["heroes"]["movementPointsLand"].Vector().emplace_back(1500);
++	rules["heroes"]["movementPointsSea"].Vector().emplace_back(1500);
++	LIBRARY->settingsHandler->loadBase(rules);
++	LIBRARY->resourceTypeHandler = std::make_unique<ResourceTypeHandler>();
++	LIBRARY->modh = std::make_unique<CModHandler>();
++	LIBRARY->generaltexth = std::make_unique<CGeneralTextHandler>();
++	LIBRARY->heroh = std::make_unique<CHeroHandler>();
++	LIBRARY->arth = std::make_unique<CArtHandler>();
++	LIBRARY->spellSchoolHandler = std::make_unique<SpellSchoolHandler>();
++	LIBRARY->terrainTypeHandler = std::make_unique<TerrainTypeHandler>();
++	LIBRARY->terrainTypeHandler->objects.push_back(std::make_shared<TerrainType>());   // land that can be walked
++	LIBRARY->spellh = std::make_unique<CSpellHandler>();
++	LIBRARY->skillh = std::make_unique<CSkillHandler>();
++	LIBRARY->creh = std::make_unique<CCreatureHandler>();
++	LIBRARY->townh = std::make_unique<CTownHandler>();
++	auto kind = std::make_shared<CFaction>();
++	kind->town = std::make_unique<CTown>();
++	kind->town->faction = kind.get();
++	LIBRARY->townh->objects.push_back(kind);
++	for(int i = 0; i < 20; ++i)
++	{
++		auto c = std::make_shared<CCreature>();
++		(*c).*member(CreatureId()) = CreatureID(i);
++		(*c).*member(CreatureValue()) = ui32(10 * (i + 1));
++		LIBRARY->creh->objects.push_back(c);
++	}
++	return true;
++}
++
++/// An object of one tile that needs no name tables and no faction for its army.
++template<typename Base>
++struct Thing : Base
++{
++	using Base::Base;
++	std::string getObjectName() const override { return "thing"; }
++	void armyChanged() override {}
++};
++
++class FakeCallback : public CCallback
++{
++public:
++	using CCallback::CCallback;
++	std::atomic<int> answered{0};
++	mutable int pathRuns = 0;
++	std::vector<ArtifactID> bought;
++	std::function<void()> onMove;
++
++	CArmedInstance * army(const CArmedInstance * a) { return const_cast<CArmedInstance *>(a); }
++	void calculatePaths(const std::shared_ptr<PathfinderConfig> &) const override { ++pathRuns; }
++	int selectionMade(int, QueryID) override { ++answered; return 0; }
++	void moveHero(const CGHeroInstance *, const std::vector<int3> &, bool) override
++	{
++		if(onMove)
++			onMove();
++	}
++	int swapCreatures(const CArmedInstance * s1, const CArmedInstance * s2, SlotID p1, SlotID p2) override
++	{
++		auto a = army(s1)->hasStackAtSlot(p1) ? army(s1)->detachStack(p1) : nullptr;
++		auto b = army(s2)->hasStackAtSlot(p2) ? army(s2)->detachStack(p2) : nullptr;
++		if(b)
++			army(s1)->putStack(p1, std::move(b));
++		if(a)
++			army(s2)->putStack(p2, std::move(a));
++		return 0;
++	}
++	int mergeStacks(const CArmedInstance * s1, const CArmedInstance * s2, SlotID p1, SlotID p2) override
++	{
++		if(s1->getCreature(p1) != s2->getCreature(p2))
++			return -1;
++		army(s2)->joinStack(p2, army(s1)->detachStack(p1));
++		return 0;
++	}
++	void buyArtifact(const CGHeroInstance *, ArtifactID id) override { bought.push_back(id); }
++};
++
++/// Red (0) and blue (1) in one team, tan (2) against them, on an open map of 20 by 20 tiles that all of them see.
++struct Game
++{
++	std::shared_ptr<CGameState> state = std::make_shared<CGameState>();
++	std::shared_ptr<FakeCallback> cb;
++
++	Game()
++	{
++		auto map = std::make_unique<CMap>(state.get());
++		map->width = map->height = 20;
++		map->mapLayers.resize(1);
++		map->initTerrain();
++		for(int x = 0; x < 20; ++x)
++			for(int y = 0; y < 20; ++y)
++				map->getTile(int3(x, y, 0)).terrainType = TerrainId(0);
++		(*state).*member(StateMap()) = std::move(map);
++		state->day = 1;
++		for(int p = 0; p < 3; ++p)
++		{
++			PlayerState & ps = state->players.try_emplace(PlayerColor(p), state.get()).first->second;
++			ps.color = PlayerColor(p);
++			ps.team = TeamID(p < 2 ? 0 : 1);
++			TeamState & ts = state->teams[ps.team];
++			ts.id = ps.team;
++			ts.players.insert(ps.color);
++			ts.fogOfWarMap = MapTilesStorage<uint8_t>(int3(20, 20, 1));
++			std::fill(ts.fogOfWarMap.begin(), ts.fogOfWarMap.end(), uint8_t(1));
++		}
++		cb = std::make_shared<FakeCallback>(state, PlayerColor(0), nullptr);
++	}
++	/// Puts an object on the map; `soldiers` of creature 0 go with it.
++	template<typename T>
++	T * add(int owner, const int3 & at, Obj kind, int soldiers = 0)
++	{
++		auto o = std::make_shared<Thing<T>>(state.get());
++		JsonNode look;
++		look["mask"].Vector().emplace_back("A");
++		auto shape = std::make_shared<ObjectTemplate>();
++		shape->readJson(look, false);
++		o->appearance = shape;
++		o->ID = kind;
++		if(kind == Obj::TOWN)
++			o->subID = MapObjectSubID(0);
++		o->tempOwner = owner < 0 ? PlayerColor::NEUTRAL : PlayerColor(owner);
++		o->setAnchorPos(at);
++		o->instanceName = "thing" + std::to_string(state->getMap().getObjects().size());
++		state->getMap().addNewObject(o);
++		if(soldiers > 0)
++			o->setCreature(SlotID(0), CreatureID(0), soldiers);
++		if(owner >= 0)
++			state->players.at(PlayerColor(owner)).addOwnedObject(o.get());
++		if constexpr(std::is_base_of_v<CArmedInstance, T>)
++			o->attachToBonusSystem(*state);
++		return o.get();
++	}
++};
++
++}
+diff --git a/tests/PlayTests.h b/tests/PlayTests.h
+new file mode 100644
+--- /dev/null
++++ b/tests/PlayTests.h
+@@ -0,0 +1,62 @@
++// PlayTests.h, part of the OmniAI VCMI plugin.
++//
++// The real shell and engine on a made-up game (FakeGame.h). Included by test_main.cpp, below its CHECK.
++#pragma once
++
++#include "FakeGame.h"
++#include "../OmniAI.h"
++#include "../engine/Engine.h"
++
++/// A friend of the shell and the engine, so their own steps can be asked one by one.
++struct OmniAITest
++{
++	static bool ready()
++	{
++		std::setvbuf(stdout, nullptr, _IONBF, 0);   // a crash must not swallow the lines before it
++		const bool ok = fake::library();
++		CHECK(ok, "made-up game: the user folder of the tests is their own");
++		return ok;
++	}
++
++	/// The shell as it plays red, without the parts a test does not need.
++	static void seat(OmniAI & ai, const fake::Game & game)
++	{
++		ai.cb = game.cb;
++		ai.playerID = PlayerColor(0);
++	}
++
++	static void allies()
++	{
++		using Kind = omniai::v2::Target::Kind;
++		fake::Game game;
++		OmniAI ai;
++		seat(ai, game);
++		const auto * ours = game.add<CGHeroInstance>(0, int3(2, 2, 0), Obj::HERO, 100);
++		game.add<CGTownInstance>(0, int3(3, 3, 0), Obj::TOWN);
++		const auto * friendly = game.add<CGHeroInstance>(1, int3(5, 5, 0), Obj::HERO, 500);
++		const auto * friendlyMine = game.add<CGMine>(1, int3(7, 7, 0), Obj::MINE, 5);
++		game.add<CGTownInstance>(1, int3(9, 9, 0), Obj::TOWN, 5);
++		const auto * foe = game.add<CGHeroInstance>(2, int3(12, 3, 0), Obj::HERO, 50);
++		const auto * foeTown = game.add<CGTownInstance>(2, int3(15, 15, 0), Obj::TOWN, 5);
++
++		omniai::v2::Engine engine(ai);
++		std::map<int, Kind> targets;
++		for(const omniai::v2::Target & t : engine.proposeTargets())
++			targets[t.id.getNum()] = t.kind;
++		CHECK(targets.count(foe->id.getNum()) && targets[foe->id.getNum()] == Kind::EnemyHero
++			&& targets.count(foeTown->id.getNum()) && targets[foeTown->id.getNum()] == Kind::EnemyTown, "allies: the enemy's hero and town are jobs");
++		bool any = false;
++		for(const CGObjectInstance * o : game.cb->getAllVisitableObjs())
++			any = any || (o->tempOwner == PlayerColor(1) && targets.count(o->id.getNum()));
++		CHECK(!any, "allies: nothing of an ally's is a job");
++
++		CHECK(ai.guardAt(foe->visitablePos(), ours) == foe && ai.guardOnStep(foe->visitablePos(), ours) == foe, "allies: an enemy hero guards his tile");
++		CHECK(!ai.guardAt(friendly->visitablePos(), ours) && !ai.guardOnStep(friendly->visitablePos(), ours), "allies: an allied hero guards nothing against us");
++		CHECK(ai.worth(friendlyMine, ours) == 0.0, "allies: an ally's mine is worth nothing to us");
++
++		ai.assessPosture();
++		ai.assessThreats();
++		CHECK(ai.foes().size() == 1 && ai.foes().front().id == foe->id.getNum(), "allies: only the enemy's hero is remembered as a foe");
++		CHECK(ai.threatenedTowns().size() == 1 && ai.threatenedTowns().front().threat < 5000.0, "allies: a strong ally near our town is no threat, a weak enemy is");
++	}
++};
+diff --git a/tests/test_main.cpp b/tests/test_main.cpp
+--- a/tests/test_main.cpp
++++ b/tests/test_main.cpp
+@@ -47,0 +48,2 @@
++#include "PlayTests.h"
++
+@@ -523,0 +526,4 @@
++	if(OmniAITest::ready())
++	{
++		OmniAITest::allies();
++	}

@@ -1,0 +1,51 @@
+From: OmniAI <omniai@localhost>
+Subject: [PATCH 2/5] Forget old paths when the game says so
+
+The game calls invalidatePaths at dawn and whenever something changes what a hero can reach. Nothing listened, so the first routes of a day could be yesterday's. The path cache is now emptied.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+
+diff --git a/OmniAI.cpp b/OmniAI.cpp
+--- a/OmniAI.cpp
++++ b/OmniAI.cpp
+@@ -10991,0 +10992,6 @@
++void OmniAI::invalidatePaths()
++{
++	if(pathCache_)
++		pathCache_->invalidatePaths();
++}
++
+diff --git a/OmniAI.h b/OmniAI.h
+--- a/OmniAI.h
++++ b/OmniAI.h
+@@ -149,0 +150,2 @@
++	/// The game's word that known routes no longer hold: a new day, a bonus, an object moved.
++	void invalidatePaths() override;
+diff --git a/tests/PlayTests.h b/tests/PlayTests.h
+--- a/tests/PlayTests.h
++++ b/tests/PlayTests.h
+@@ -8,0 +9,2 @@
++#include "pathfinder/PathfinderCache.h"
++#include "pathfinder/PathfinderOptions.h"
+@@ -61,0 +64,15 @@
++
++	static void paths()
++	{
++		fake::Game game;
++		OmniAI ai;
++		seat(ai, game);
++		const auto * hero = game.add<CGHeroInstance>(0, int3(2, 2, 0), Obj::HERO, 100);
++		ai.pathCache_ = std::make_unique<PathfinderCache>(game.cb.get(), PathfinderOptions(*game.cb));
++		ai.paths(hero);
++		ai.paths(hero);
++		CHECK(game.cb->pathRuns == 1, "paths: worked out once while nothing changed");
++		static_cast<CGameInterface &>(ai).invalidatePaths();   // as the client does at dawn
++		ai.paths(hero);
++		CHECK(game.cb->pathRuns == 2, "paths: worked out anew once the game calls them stale");
++	}
+diff --git a/tests/test_main.cpp b/tests/test_main.cpp
+--- a/tests/test_main.cpp
++++ b/tests/test_main.cpp
+@@ -528,0 +529 @@
++		OmniAITest::paths();

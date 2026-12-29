@@ -1,0 +1,247 @@
+From: OmniAI <omniai@localhost>
+Subject: [PATCH 4/5] Wait until a move or a fight has settled
+
+After a move the next decision could be made while a fight or a question was still open, on an army and a hero that were about to change. A move now ends when no battle, movement or question is open, and a battle is over with battleEnded, not with battleEnd, which comes before the losses are applied.
+
+No wait lasts for ever (engine/Settle.h): it stops when the game closes or the player is out, a mark without a battle is dropped after 20 seconds, and a battle after an hour.
+
+Step 4a of README.md belongs to this patch.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+
+diff --git a/OmniAI.cpp b/OmniAI.cpp
+--- a/OmniAI.cpp
++++ b/OmniAI.cpp
+@@ -21,0 +22 @@
++#include "engine/Settle.h"
+@@ -7678,0 +7680 @@
++						settle();   // last: a fight at the step can cost the hero
+@@ -11079 +11081 @@
+-	battlesOpen_.fetch_add(1);
++	battlesOpen_.store(1);   // a replayed battle starts twice and ends once
+@@ -11229,2 +11230,0 @@
+-	if(battlesOpen_.load() > 0)
+-		battlesOpen_.fetch_sub(1);
+@@ -11314,0 +11315,5 @@
++void OmniAI::battleEnded()
++{
++	battlesOpen_.store(0);
++}
++
+@@ -13621,0 +13627,2 @@
++	// The server confirms the walk as soon as a fight or a question interrupts it. Whoever decides next must see how it ended.
++	settle();
+@@ -13624,0 +13632,39 @@
++void OmniAI::settle()
++{
++	auto marked = [this]{ return battlesOpen_.load() > 0 || blockade_[0].load() || blockade_[1].load(); };
++	omniai::v2::SettleClock clock;
++	for(;;)
++	{
++		omniai::v2::SettleLook look;
++		look.closing = finishing_.load();
++		look.out = cb->getPlayerStatus(playerID, false) != EPlayerStatus::INGAME;
++		look.open = openQueries_.load() > 0 || marked();
++		look.fight = look.open && static_cast<const IGameInfoCallback &>(*cb).gameState().getBattle(playerID) != nullptr;
++		const int64_t now = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch()).count();
++		switch(clock.ask(look, now))
++		{
++			case omniai::v2::Settle::Done:
++				return;
++			case omniai::v2::Settle::Stop:
++				throw TerminationRequestedException();
++			case omniai::v2::Settle::Stale:
++				logLine("   V2 STALE marks cleared after the wait, code " + std::to_string(openQueryCount()));
++				openQueries_.store(0);
++				battlesOpen_.store(0);
++				blockade_[0].store(false);
++				blockade_[1].store(false);
++				return;
++			case omniai::v2::Settle::Wait:
++				break;
++		}
++		// The battle's packs need the game state lock to be applied: a wait that kept it would hold the battle up.
++		if(workerHoldsGameState)
++		{
++			auto unlock = vstd::makeUnlockSharedGuard(CGameState::mutex);
++			std::this_thread::sleep_for(std::chrono::milliseconds(50));
++		}
++		else
++			std::this_thread::sleep_for(std::chrono::milliseconds(50));
++	}
++}
++
+diff --git a/OmniAI.h b/OmniAI.h
+--- a/OmniAI.h
++++ b/OmniAI.h
+@@ -162,0 +163,3 @@
++	/// The battle is off the board, its losses and the hero's fate applied; battleEnd comes before all that.
++	void battleEnded() override;
++
+@@ -326,0 +330,3 @@
++	/// Waits until no battle, movement or question of ours is open (engine/Settle.h has the bounds). Ends the turn when
++	/// the game closes or we are out of it.
++	void settle();
+diff --git a/engine/Settle.h b/engine/Settle.h
+new file mode 100644
+--- /dev/null
++++ b/engine/Settle.h
+@@ -0,0 +1,46 @@
++// Settle.h, part of the OmniAI VCMI plugin.
++//
++// How long a turn waits after a move or a fight before it decides again. The plain rule, kept apart from the shell so the
++// unit tests can check it.
++#pragma once
++
++#include <cstdint>
++
++namespace omniai::v2
++{
++
++struct SettleLook
++{
++	bool open = false;      // a battle, a movement or a question of ours is not finished
++	bool fight = false;     // the game itself still has a battle of ours
++	bool closing = false;   // the game closes, or this seat is taken back
++	bool out = false;       // we have lost or won: nothing more is asked
++};
++
++enum class Settle { Done, Wait, Stale, Stop };
++
++/// Asked again and again with the time in milliseconds. It never waits for ever: a mark without a battle behind it is taken
++/// as stale after 20 seconds, a battle after an hour (another player may think that long over it).
++class SettleClock
++{
++public:
++	Settle ask(const SettleLook & look, int64_t now)
++	{
++		constexpr int64_t MARK = 20 * 1000, FIGHT = 60 * 60 * 1000;
++		if(look.closing || look.out)
++			return Settle::Stop;
++		if(!look.open)
++			return Settle::Done;
++		if(began_ < 0)
++			began_ = fought_ = now;
++		if(look.fight)
++			fought_ = now;
++		return now - began_ >= FIGHT || now - fought_ >= MARK ? Settle::Stale : Settle::Wait;
++	}
++
++private:
++	int64_t began_ = -1;
++	int64_t fought_ = -1;   // the last time a battle was seen
++};
++
++}
+diff --git a/tests/PlayTests.h b/tests/PlayTests.h
+--- a/tests/PlayTests.h
++++ b/tests/PlayTests.h
+@@ -8,0 +9 @@
++#include "../engine/Settle.h"
+@@ -9,0 +11,4 @@
++#include "../net/ActionDispatcher.h"
++#include "../net/PendingActionQueue.h"
++#include "ConditionalWait.h"
++#include "callback/CBattleGameInterface.h"
+@@ -12,0 +18 @@
++#include "UnlockGuard.h"
+@@ -127,0 +134,92 @@
++
++	/// What move() did while the made-up server kept it busy: 0 came back too early, 1 waited, 2 ended the turn.
++	template<typename Later>
++	static int walk(OmniAI & ai, const fake::Game & game, const CGHeroInstance * hero, const Later & later)
++	{
++		std::atomic<bool> over{false};
++		std::thread server;
++		game.cb->onMove = [&]
++		{
++			ai.playerBlocked(1, true);
++			server = std::thread([&]
++			{
++				std::this_thread::sleep_for(std::chrono::milliseconds(300));
++				over.store(true);
++				later();
++			});
++		};
++		int end = 0;
++		try
++		{
++			ai.move(hero, {int3(3, 2, 0)});
++			end = over.load() ? 1 : 0;
++		}
++		catch(const TerminationRequestedException &)
++		{
++			end = 2;
++		}
++		server.join();
++		game.cb->onMove = nullptr;
++		ai.playerBlocked(1, false);
++		return end;
++	}
++
++	static void settle()
++	{
++		fake::Game game;
++		OmniAI ai;
++		seat(ai, game);
++		ai.dispatcher_ = std::make_unique<omniai::ActionDispatcher>(game.cb, *ai.actionQueue_);
++		const auto * hero = game.add<CGHeroInstance>(0, int3(2, 2, 0), Obj::HERO, 100);
++		CHECK(walk(ai, game, hero, [&]{ ai.playerBlocked(1, false); }) == 1, "settle: a walk is over when the server says so");
++		// battleEnd comes first and must not end the wait; battleEnded must, long before the 20 seconds after which a mark is stale.
++		struct NoTactics : CBattleGameInterface
++		{
++			void activeStack(const BattleID &, const CStack *) override {}
++			void yourTacticPhase(const BattleID &, int) override {}
++		};
++		ai.battleAI = std::make_shared<NoTactics>();
++		std::atomic<bool> back{false}, fought{false}, heldOn{false};
++		std::thread victor;
++		const auto start = std::chrono::steady_clock::now();
++		const int fight = walk(ai, game, hero, [&]
++		{
++			ai.battlesOpen_.store(1);
++			ai.playerBlocked(1, false);
++			victor = std::thread([&]
++			{
++				std::this_thread::sleep_for(std::chrono::milliseconds(300));
++				ai.battleEnd(BattleID(0), nullptr, QueryID(-1));
++				std::this_thread::sleep_for(std::chrono::milliseconds(1000));
++				heldOn.store(!back.load());
++				fought.store(true);
++				static_cast<IGameEventsReceiver &>(ai).battleEnded();
++			});
++		});
++		const bool waited = fought.load();
++		back.store(true);
++		const bool soon = std::chrono::steady_clock::now() - start < std::chrono::seconds(10);
++		victor.join();
++		CHECK(fight == 1 && waited && heldOn.load(), "settle: battleEnd does not end the wait for a fight");
++		CHECK(waited && soon, "settle: battleEnded ends it at once");
++		ai.battlesOpen_.store(0);
++		CHECK(walk(ai, game, hero, [&]{ game.state->players.at(PlayerColor(0)).status = EPlayerStatus::LOSER; }) == 2, "settle: a player who has lost asks nothing more");
++		game.state->players.at(PlayerColor(0)).status = EPlayerStatus::INGAME;
++		CHECK(walk(ai, game, hero, [&]{ ai.finish(); }) == 2, "settle: a closing game ends the wait");
++	}
++
++	static void settleRule()
++	{
++		using omniai::v2::Settle;
++		using omniai::v2::SettleLook;
++		omniai::v2::SettleClock mark;
++		const SettleLook open{true, false, false, false}, fight{true, true, false, false};
++		CHECK(mark.ask({}, 0) == Settle::Done, "settle: nothing open, no wait");
++		CHECK(mark.ask(open, 0) == Settle::Wait && mark.ask(open, 19999) == Settle::Wait && mark.ask(open, 20000) == Settle::Stale,
++			"settle: a mark nobody clears is stale after 20 seconds");
++		omniai::v2::SettleClock battle;
++		CHECK(battle.ask(fight, 0) == Settle::Wait && battle.ask(fight, 600000) == Settle::Wait && battle.ask(open, 610000) == Settle::Wait
++			&& battle.ask(open, 620000) == Settle::Stale, "settle: ten minutes of battle are waited for, and 20 seconds after it");
++		omniai::v2::SettleClock endless;
++		CHECK(endless.ask(fight, 0) == Settle::Wait && endless.ask(fight, 3600000) == Settle::Stale, "settle: no battle is waited for longer than an hour");
++	}
+diff --git a/tests/test_main.cpp b/tests/test_main.cpp
+--- a/tests/test_main.cpp
++++ b/tests/test_main.cpp
+@@ -531,0 +532,2 @@
++		OmniAITest::settle();
++		OmniAITest::settleRule();
