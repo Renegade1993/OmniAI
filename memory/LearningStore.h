@@ -33,9 +33,7 @@
 
 #include "json/JsonNode.h"
 
-VCMI_LIB_NAMESPACE_BEGIN
 class IGameInfoCallback;
-VCMI_LIB_NAMESPACE_END
 
 namespace omniai
 {

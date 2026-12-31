@@ -30,10 +30,8 @@ struct DifficultyProfile;
 namespace v2 { class Engine; }
 }
 
-VCMI_LIB_NAMESPACE_BEGIN
 class PathfinderCache;
 struct CPathsInfo;
-VCMI_LIB_NAMESPACE_END
 
 #include <atomic>
 #include <set>
@@ -88,19 +86,19 @@ public:
 
 	// CGameInterface
 	void initGameInterface(std::shared_ptr<Environment> ENV, std::shared_ptr<CCallback> CB) override;
-	void yourTurn(QueryID queryID) override;
+	void yourTurn(QuestionID queryID) override;
 	void finish() override;
 	void heroGotLevel(const CGHeroInstance *hero, PrimarySkill pskill,
-		std::vector<SecondarySkill> &skills, QueryID queryID) override;
+		const std::vector<SecondarySkill> &skills, bool moreLevelsFollow, QuestionID queryID) override;
 	void commanderGotLevel(const CCommanderInstance * commander,
-		std::vector<ui32> skills, QueryID queryID) override;
+		std::vector<ui32> skills, bool moreLevelsFollow, QuestionID queryID) override;
 	void showBlockingDialog(const std::string &text, const std::vector<Component> &components,
-		QueryID askID, const int soundID, bool selection, bool cancel, bool safeToAutoaccept) override;
+		QuestionID askID, const int soundID, bool selection, bool cancel, bool safeToAutoaccept) override;
 	void showTeleportDialog(const CGHeroInstance * hero, TeleportChannelID channel,
-		TTeleportExitsList exits, bool impassable, QueryID askID) override;
+		TTeleportExitsList exits, bool impassable, QuestionID askID) override;
 	void showGarrisonDialog(const CArmedInstance * up, const CGHeroInstance * down,
-		bool removableUnits, QueryID queryID, const MetaString & customTitle) override;
-	void showMapObjectSelectDialog(QueryID askID, const Component & icon,
+		QuestionID queryID, const MetaString & customTitle) override;
+	void showMapObjectSelectDialog(QuestionID askID, const Component & icon,
 		const MetaString & title, const MetaString & description,
 		const std::vector<ObjectInstanceID> & objects) override;
 	std::optional<BattleAction> makeSurrenderRetreatDecision(const BattleID & battleID,
@@ -109,15 +107,15 @@ public:
 	// Open-window / exchange queries. Unanswered these block every pack
 	// except QueryReply and hang the game (CGameHandler::isBlockedByQueries).
 	void showRecruitmentDialog(const CGDwelling *dwelling, const CArmedInstance *dst,
-		int level, QueryID queryID) override;
+		int level, QuestionID queryID) override;
 	void showMarketWindow(const IMarket * market, const CGHeroInstance * visitor,
-		QueryID queryID) override;
+		QuestionID queryID) override;
 	void showUniversityWindow(const IMarket *market, const CGHeroInstance *visitor,
-		QueryID queryID) override;
+		QuestionID queryID) override;
 	void showTavernWindow(const CGObjectInstance * object, const CGHeroInstance * visitor,
-		QueryID queryID) override;
+		QuestionID queryID) override;
 	void heroExchangeStarted(ObjectInstanceID hero1, ObjectInstanceID hero2,
-		QueryID queryID) override;
+		QuestionID queryID) override;
 
 	// IGameEventsReceiver hooks that feed the safety subsystems
 	void tileRevealed(const FowTilesType &pos) override;
@@ -139,7 +137,7 @@ public:
 		const CCreatureSet *army2, int3 tile, const CGHeroInstance *hero1,
 		const CGHeroInstance *hero2, BattleSide side, bool replayAllowed) override;
 	void battleEnd(const BattleID & battleID, const BattleResult *br,
-		QueryID queryID) override;
+		QuestionID queryID) override;
 
 private:
 	std::shared_ptr<CCallback> cb;
@@ -325,7 +323,7 @@ private:
 	std::atomic<bool> finishing_{false};
 	void stopIfFinishing() const;
 	void maybeEndTurn();
-	void answerQuery(QueryID queryID, int selection);
+	void answerQuery(QuestionID queryID, int selection);
 
 	// Predicted our/enemy army-strength ratio + our side, captured at
 	// battleStart and consumed at battleEnd for the learning feedback.

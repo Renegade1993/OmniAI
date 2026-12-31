@@ -19,13 +19,11 @@
 
 class CCallback;
 
-VCMI_LIB_NAMESPACE_BEGIN
 class CGHeroInstance;
 class CGObjectInstance;
 class CArmedInstance;
 class CGTownInstance;
 struct CPathsInfo;
-VCMI_LIB_NAMESPACE_END
 
 namespace omniai::v2
 {

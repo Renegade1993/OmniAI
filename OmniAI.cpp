@@ -28,6 +28,7 @@
 #include "net/ActionDispatcher.h"
 #include "net/PendingActionQueue.h"
 #include "engine/Engine.h"
+#include "engine/Vcmi180.h"
 
 #include "callback/CCallback.h"
 #include "vcmi/Environment.h"
@@ -57,7 +58,7 @@
 #include "entities/artifact/CArtifact.h"
 #include "GameLibrary.h"
 #include "mapObjects/CGResource.h"
-#include "mapObjects/CQuest.h"
+#include "mapObjects/Quest.h"
 #include "mapObjects/IMarket.h"
 #include "entities/building/CBuilding.h"
 #include "entities/artifact/ArtifactUtils.h"
@@ -925,7 +926,7 @@ void OmniAI::snapshotRegistry()
 		seen.assign(seenObjs_.begin(), seenObjs_.end());
 	}
 	for(const int32_t id : seen)
-		if(cb->getObj(ObjectInstanceID(id), false)) // drop stale entries
+		if(cb->tryGetObj(ObjectInstanceID(id))) // drop stale entries
 			registry_->acquire(id);
 		else
 		{
@@ -1078,10 +1079,10 @@ static void workThenAnswer(const char * window, const Work & work, const Answer 
 	answer();
 }
 
-void OmniAI::answerQuery(QueryID queryID, int selection)
+void OmniAI::answerQuery(QuestionID queryID, int selection)
 {
-	// QueryID(-1) marks a non-real query (Nullkiller convention): no reply.
-	if(queryID != QueryID(-1))
+	// QuestionID(-1) marks a non-real query (Nullkiller convention): no reply.
+	if(queryID != QuestionID(-1))
 		cb->selectionMade(selection, queryID);
 	// One open query closed. Release the movement/endTurn gate. Floored at
 	// zero - a reply to a query that never incremented (a stray -1 or an
@@ -1093,7 +1094,7 @@ void OmniAI::answerQuery(QueryID queryID, int selection)
 	maybeEndTurn();
 }
 
-void OmniAI::yourTurn(QueryID queryID)
+void OmniAI::yourTurn(QuestionID queryID)
 {
 	// A fresh turn means the pipeline is clear except the turn-start query
 	// itself; setting the count also self-heals any value leaked across the
@@ -1142,9 +1143,9 @@ void OmniAI::runTurn()
 
 	{
 		std::ostringstream o;
-		decisionLog_->setDay(cb->getDate(Date::DAY));
+		decisionLog_->setDay(cb->getCalendar().getCurrentDay());
 		decisionLog_->setHero("");
-		o << "\nDAY " << cb->getDate(Date::DAY)
+		o << "\nDAY " << cb->getCalendar().getCurrentDay()
 		  << "  gold " << cb->getResourceAmount(EGameResID::GOLD)
 		  << "  wood " << cb->getResourceAmount(EGameResID::WOOD)
 		  << "  ore " << cb->getResourceAmount(EGameResID::ORE)
@@ -1231,7 +1232,7 @@ void OmniAI::runTurn()
 					// roster shape (one main vs many carriers) is half the
 					// comparison K wants, and a day-3 stack appearing from
 					// fog says when the blitz actually started moving.
-					foes << " " << e->getNameTranslated() << "="
+					foes << " " << vcmi180::nameOf(e) << "="
 						 << uint64_t(e->getArmyStrength())
 						 << "@" << e->visitablePos().toString();
 				}
@@ -1258,7 +1259,7 @@ void OmniAI::runTurn()
 					++advSpellHeroes;
 			}
 			std::ostringstream g;
-			g << "   GROW d" << cb->getDate(Date::DAY)
+			g << "   GROW d" << cb->getCalendar().getCurrentDay()
 			  << " field=" << (fieldHero ? armyTiers(fieldHero) : std::string("-"))
 			  << " | foe=" << foeArmy
 			  << " tier=" << (foeHero ? armyTiers(foeHero) : std::string("-"))
@@ -1299,7 +1300,7 @@ void OmniAI::runTurn()
 				const int wanted = int(std::min<size_t>(6,
 					1 + townsHeld + size_t((ready + 1) / 2) + size_t(defNeed)));
 				std::ostringstream e;
-				e << "   ECON d" << cb->getDate(Date::DAY)
+				e << "   ECON d" << cb->getCalendar().getCurrentDay()
 				  << " gold=" << gold
 				  << " townInc=" << townInc << "/d"
 				  << " goldMines=" << mines[6]
@@ -1331,7 +1332,7 @@ void OmniAI::runTurn()
 					if(cb->isVisible(int3(x, y, z)))
 						++seen;
 				}
-		const int week = cb->getDate(Date::DAY) / 7;
+		const int week = cb->getCalendar().getCurrentDay() / 7;
 		if(week != lastSeenReportWeek_)
 		{
 			lastSeenReportWeek_ = week;
@@ -1357,9 +1358,9 @@ void OmniAI::runTurn()
 	// sw_HQ: once a day, the field heroes wear their best artifacts
 	// (FINISH-BI, October 14th: the top hero's attack+defence 16 against
 	// Nullkiller's 31 on day 56, half of it per level, not level).
-	if(sw("HQ") && cb && cb->getDate(Date::DAY) != gearDay_)
+	if(sw("HQ") && cb && cb->getCalendar().getCurrentDay() != gearDay_)
 	{
-		gearDay_ = cb->getDate(Date::DAY);
+		gearDay_ = cb->getCalendar().getCurrentDay();
 		for(int32_t id : {fieldHeroId_, secondFieldId_})
 		{
 			const CGHeroInstance * h = id >= 0 ? cb->getHero(ObjectInstanceID(id)) : nullptr;
@@ -1372,7 +1373,7 @@ void OmniAI::runTurn()
 				for(const auto & w : h->artifactsWorn)
 					if(w.second.getArt())
 						++worn;
-				decisionLog_->line("   GEAR d" + std::to_string(gearDay_) + " " + h->getNameTranslated()
+				decisionLog_->line("   GEAR d" + std::to_string(gearDay_) + " " + vcmi180::nameOf(h)
 					+ " worn=" + std::to_string(worn) + " backpack=" + std::to_string(h->artifactsInBackpack.size())
 					+ " a" + std::to_string(h->getPrimSkillLevel(PrimarySkill::ATTACK))
 					+ "/d" + std::to_string(h->getPrimSkillLevel(PrimarySkill::DEFENSE))
@@ -1420,7 +1421,7 @@ void OmniAI::runTurn()
 	// them. contactSoon's rule in recruitFromDwelling only frees gold saved
 	// toward a build; the build itself came first in this pass. The hall
 	// now waits for the gold left after the troops, a few days.
-	if(contactSoon() && cb->getDate(Date::DAY) <= 3)
+	if(contactSoon() && cb->getCalendar().getCurrentDay() <= 3)
 		recruitInAllTowns();
 	tradeForBlockedBuilding();
 	buildInAllTowns();
@@ -1498,13 +1499,13 @@ void OmniAI::runTurn()
 
 			const int before = hero->movementPointsRemaining();
 			const int3 posBefore = hero->visitablePos();
-			waitWhilePaused(hero->getNameTranslated());
+			waitWhilePaused(vcmi180::nameOf(hero));
 			// Who the next orders belong to. Many order lines do not name
 			// their hero; this line lets a reader (and the observer page,
 			// .tmp/omni/observer/observer_panel.py) put each one on a hero.
-			decisionLog_->line("  HERO " + hero->getNameTranslated() + " (" + roleOf(hero) + ") at "
+			decisionLog_->line("  HERO " + vcmi180::nameOf(hero) + " (" + roleOf(hero) + ") at "
 				+ posBefore.toString() + ", " + std::to_string(before) + " MP");
-			decisionLog_->setHero(hero->getNameTranslated());
+			decisionLog_->setHero(vcmi180::nameOf(hero));
 			{
 				std::string stacks = "[";
 				for(const auto & st : hero->Slots())
@@ -1531,7 +1532,7 @@ void OmniAI::runTurn()
 			if(narrate_)
 			{
 				std::lock_guard lock(narrateMutex_);
-				narrateHero_ = hero->getNameTranslated();
+				narrateHero_ = vcmi180::nameOf(hero);
 			}
 			moveBestHero(hero);
 			flushNarration();
@@ -1554,7 +1555,7 @@ void OmniAI::runTurn()
 				if(hero->visitablePos() == posBefore)
 				{
 					stalledThisTurn_.insert(hero->id.getNum());
-					decisionLog_->detail(hero->getNameTranslated()
+					decisionLog_->detail(vcmi180::nameOf(hero)
 						+ " spent movement without leaving "
 						+ posBefore.toString() + ", done for the turn");
 					continue;
@@ -1705,11 +1706,11 @@ void OmniAI::beforeMove(const CGHeroInstance * hero, const std::string & reasons
 	{
 		{
 			std::lock_guard lock(narrateMutex_);
-			narrateHero_ = hero ? hero->getNameTranslated() : std::string();
+			narrateHero_ = hero ? vcmi180::nameOf(hero) : std::string();
 		}
 		flushNarration();
 	}
-	waitWhilePaused(hero ? hero->getNameTranslated() : std::string("a hero"));
+	waitWhilePaused(hero ? vcmi180::nameOf(hero) : std::string("a hero"));
 }
 
 void OmniAI::flushNarration()
@@ -1741,7 +1742,7 @@ void OmniAI::logTruth()
 	// The base interface exposes the whole game state; CCallback only hides
 	// the accessor. Read here and logged, never handed to a decision.
 	const CGameState & gs = static_cast<const IGameInfoCallback &>(*cb).gameState();
-	const int day = cb->getDate(Date::DAY);
+	const int day = cb->getCalendar().getCurrentDay();
 	// LOOTDIAG, September 27th (log only): every one-shot pickup still on the
 	// map and every hero, both sides, at dawn. Diffing two dawns says what was
 	// taken, and the nearest hero says by whom.
@@ -1893,9 +1894,9 @@ void OmniAI::logTruth()
 				const int3 hp = h->visitablePos();
 				// Then the land movement allowance and what is left of it now:
 				// the side that moved last shows its unspent movement.
-				ho << " " << h->id.getNum() << ":" << h->getNameTranslated() << "@" << hp.x << ","
+				ho << " " << h->id.getNum() << ":" << vcmi180::nameOf(h) << "@" << hp.x << ","
 				   << hp.y << "," << hp.z << ":" << uint64_t(h->getArmyStrength()) << ":" << h->level
-				   << ":" << h->movementPointsLimit(true) << ":" << h->movementPointsRemaining();
+				   << ":" << vcmi180::movementLimit(h, true) << ":" << h->movementPointsRemaining();
 			}
 			ho << " |";
 		}
@@ -1950,7 +1951,7 @@ void OmniAI::logTruth()
 			const bool first = seen.empty();
 			for(const BuildingID & b : t->getBuildings())
 				if(seen.insert(b.getNum()).second && !first)
-					fresh << " " << t->getNameTranslated() << "+" << b.getNum();
+					fresh << " " << vcmi180::nameOf(t) << "+" << b.getNum();
 		}
 		int mines = 0, goldMines = 0;
 		for(const auto & m : Statistic::getNumMines(&gs, &ps))
@@ -1974,7 +1975,7 @@ void OmniAI::logTruth()
 		  << " army=" << heroArmy << "+" << garrison
 		  << " exp=" << exp << " maxL=" << maxLevel;
 		if(best)
-			o << " best=" << best->getNameTranslated() << ":" << bestArmy
+			o << " best=" << vcmi180::nameOf(best) << ":" << bestArmy
 			  << "@L" << int(best->level)
 			  << " a" << best->getPrimSkillLevel(PrimarySkill::ATTACK)
 			  << "/d" << best->getPrimSkillLevel(PrimarySkill::DEFENSE)
@@ -2018,7 +2019,7 @@ void OmniAI::logTruth()
 				.integer("mines", mines).integer("army_field", int64_t(heroArmy)).integer("army_towns", int64_t(garrison))
 				.integer("exp", exp).integer("max_level", maxLevel);
 			if(best)
-				tr.str("best", best->getNameTranslated()).integer("best_army", int64_t(bestArmy))
+				tr.str("best", vcmi180::nameOf(best)).integer("best_army", int64_t(bestArmy))
 					.integer("best_level", int(best->level)).pos("best_pos", best->visitablePos());
 			std::string hs = "[", ts = "[";
 			for(const CGHeroInstance * h : heroes)
@@ -2026,7 +2027,7 @@ void OmniAI::logTruth()
 				{
 					if(hs.size() > 1)
 						hs += ",";
-					hs += JsonObj().str("name", h->getNameTranslated()).pos("pos", h->visitablePos())
+					hs += JsonObj().str("name", vcmi180::nameOf(h)).pos("pos", h->visitablePos())
 						.integer("army", int64_t(h->getArmyStrength())).integer("level", int(h->level)).done();
 				}
 			for(const CGTownInstance * tw : towns)
@@ -2034,7 +2035,7 @@ void OmniAI::logTruth()
 				{
 					if(ts.size() > 1)
 						ts += ",";
-					ts += JsonObj().str("name", tw->getNameTranslated()).pos("pos", tw->visitablePos()).done();
+					ts += JsonObj().str("name", vcmi180::nameOf(tw)).pos("pos", tw->visitablePos()).done();
 				}
 			tr.raw("heroes_list", hs + "]").raw("towns_list", ts + "]");
 			decisionLog_->event("truth", tr.done());
@@ -2049,7 +2050,7 @@ void OmniAI::logTruth()
 			r << "   ROSTER d" << day;
 			for(const CGHeroInstance * h : heroes)
 				if(h)
-					r << " | " << h->getNameTranslated() << " L" << int(h->level)
+					r << " | " << vcmi180::nameOf(h) << " L" << int(h->level)
 					  << " " << h->getPrimSkillLevel(PrimarySkill::ATTACK)
 					  << "/" << h->getPrimSkillLevel(PrimarySkill::DEFENSE)
 					  << "/" << h->getPrimSkillLevel(PrimarySkill::SPELL_POWER)
@@ -2263,8 +2264,7 @@ void OmniAI::tradeForBlockedBuilding()
 				continue;
 			if(cb->canBuildStructure(town, entry.first) != EBuildingState::NO_RESOURCES)
 				continue;
-			TResources shortfall = b->resources - have;
-			shortfall.positive();
+			const TResources shortfall = vcmi180::positive(b->resources - have);
 			if(shortfall[EGameResID::GOLD] > 0)
 				continue;   // gold is the planner's saving, not a trade
 			TResources spare = have;
@@ -2341,7 +2341,7 @@ void OmniAI::tradeForBlockedBuilding()
 		decisionLog_->line("  TRADE " + std::to_string(tr.amount) + " "
 			+ GameConstants::RESOURCE_NAMES[tr.from.getNum()] + " for "
 			+ GameConstants::RESOURCE_NAMES[tr.to.getNum()] + " toward building "
-			+ std::to_string(bestId.getNum()) + " in " + bestTown->getNameTranslated());
+			+ std::to_string(bestId.getNum()) + " in " + vcmi180::nameOf(bestTown));
 		cb->trade(mkt->id, EMarketMode::RESOURCE_RESOURCE, tr.from, tr.to, tr.amount);
 	}
 }
@@ -2450,7 +2450,7 @@ void OmniAI::tradeForWhatIsMissing()
 		std::ostringstream o;
 		o << "  TRADE " << sell << " gold for " << (lots * b2) << " "
 		  << (target == EGameResID::WOOD ? "wood" : "ore")
-		  << " at " << town->getNameTranslated()
+		  << " at " << vcmi180::nameOf(town)
 		  << " (rate " << b1 << ":" << b2 << ", have " << lowest
 		  << ", gold " << gold << ")";
 		decisionLog_->line(o.str());
@@ -2577,10 +2577,10 @@ void OmniAI::assignHeroRoles()
 		if(commander)
 		{
 			if(decisionLog_ && commander != incumbent)
-				decisionLog_->line("  COMMANDER " + commander->getNameTranslated()
+				decisionLog_->line("  COMMANDER " + vcmi180::nameOf(commander)
 					+ " (level " + std::to_string(commander->level) + ", army "
 					+ std::to_string(uint64_t(commander->getArmyStrength()))
-					+ ") takes the field from " + pick->getNameTranslated()
+					+ ") takes the field from " + vcmi180::nameOf(pick)
 					+ " (level " + std::to_string(pick->level) + ", army "
 					+ std::to_string(uint64_t(pick->getArmyStrength())) + ")");
 			pick = commander;
@@ -3167,7 +3167,7 @@ bool OmniAI::deepScout(const CGHeroInstance * hero, CPathsInfo * paths)
 	}
 	if(isSoleHolder(hero))
 		return false;
-	const int today = cb->getDate(Date::DAY);
+	const int today = cb->getCalendar().getCurrentDay();
 	if(today != deepScoutDay_)
 	{
 		deepScoutDay_ = today;
@@ -3322,7 +3322,7 @@ bool OmniAI::scoutingDue() const
 	const int3 size = cb->getMapSize();
 	if(std::max(size.x, size.y) <= 48)
 		return false;
-	const int today = cb->getDate(Date::DAY);
+	const int today = cb->getCalendar().getCurrentDay();
 	if(seenFractionDay_ != today)
 	{
 		seenFractionDay_ = today;
@@ -3336,7 +3336,7 @@ bool OmniAI::scoutingDue() const
 					if(cb->isVisible(q))
 					{
 						++seen;
-						const TerrainTile * tile = cb->getTile(q, false);
+						const TerrainTile * tile = cb->tryGetTile(q);
 						if(tile && tile->isWater())
 							++water;
 					}
@@ -3403,7 +3403,7 @@ void OmniAI::deferGuard(const CArmedInstance * guard)
 	t.objId = id;
 	t.pos = guard->visitablePos();
 	t.str = uint64_t(guard->getArmyStrength());
-	t.day = cb ? cb->getDate(Date::DAY) : -1;
+	t.day = cb ? cb->getCalendar().getCurrentDay() : -1;
 	deferredTasks_.push_back(t);
 	decisionLog_->line("   DEFER route guard at " + t.pos.toString()
 		+ " (strength " + std::to_string(t.str)
@@ -3439,7 +3439,7 @@ bool OmniAI::runDeferredGuards(const CGHeroInstance * hero, CPathsInfo * paths)
 	{
 		DeferredTask & t = deferredTasks_[i];
 		const auto * obj = dynamic_cast<const CArmedInstance *>(
-			cb->getObj(ObjectInstanceID(t.objId), false));
+			cb->tryGetObj(ObjectInstanceID(t.objId)));
 		if(!obj || (obj->tempOwner.isValidPlayer() && obj->tempOwner == playerID))
 		{
 			// The wall is gone - the fight happened, or the guard wandered
@@ -3524,7 +3524,7 @@ bool OmniAI::huntWeakEnemyHero(const CGHeroInstance * hero, CPathsInfo * paths)
 	}
 	if(!best)
 		return false;
-	decisionLog_->line("   HUNT (weak) " + best->getNameTranslated() + " at "
+	decisionLog_->line("   HUNT (weak) " + vcmi180::nameOf(best) + " at "
 		+ best->visitablePos().toString() + ", "
 		+ std::to_string(uint64_t(best->getArmyStrength())) + " against our "
 		+ std::to_string(uint64_t(hero->getArmyStrength())) + ", denying it the growth");
@@ -3572,7 +3572,7 @@ bool OmniAI::pressCapital(const CGHeroInstance * hero, CPathsInfo * paths)
 	const int3 hp = hero->visitablePos();
 	if(enemyStart_.z != hp.z)
 		return false;
-	const int today = cb->getDate(Date::DAY);
+	const int today = cb->getCalendar().getCurrentDay();
 	double theirs = 0.0;
 	for(const auto & kv : foeSeen_)
 		theirs = std::max(theirs, kv.second.str
@@ -3619,7 +3619,7 @@ bool OmniAI::raidEnemyCapital(const CGHeroInstance * hero, CPathsInfo * paths)
 		if(const auto * t = dynamic_cast<const CGTownInstance *>(obj))
 			if(t->anchorPos() == enemyStart_)
 				return false;   // in sight: conquestMarch has the real numbers
-	const int today = cb->getDate(Date::DAY);
+	const int today = cb->getCalendar().getCurrentDay();
 	// Their main is the strongest hero we have ever seen of theirs, not the
 	// strongest seen lately: a scout in sight says nothing about a main that
 	// may be standing at home.
@@ -3640,7 +3640,7 @@ bool OmniAI::raidEnemyCapital(const CGHeroInstance * hero, CPathsInfo * paths)
 	const int3 hp = hero->visitablePos();
 	if(hp.z != enemyStart_.z)
 		return false;
-	const int ourReach = std::max(1, hero->movementPointsLimit(true) / 100 + 1);
+	const int ourReach = std::max(1, vcmi180::movementLimit(hero, true) / 100 + 1);
 	const int ourDays = (cheb(hp, enemyStart_) + ourReach - 1) / ourReach;
 	int mainDays = 99;
 	if(main)
@@ -3691,7 +3691,7 @@ bool OmniAI::grindNearestFight(const CGHeroInstance * hero, CPathsInfo * paths)
 		if(w.kind != WorldObj::Kind::Guard)
 			continue;
 		const auto * obj = dynamic_cast<const CArmedInstance *>(
-			cb->getObj(ObjectInstanceID(w.objId), false));
+			cb->tryGetObj(ObjectInstanceID(w.objId)));
 		if(!obj || (obj->tempOwner.isValidPlayer() && obj->tempOwner == playerID))
 			continue;
 		if(!expectedToWin(hero, obj, std::max(GRIND_SURVIVOR, commitMargin(hero))))
@@ -3722,7 +3722,7 @@ bool OmniAI::grindNearestFight(const CGHeroInstance * hero, CPathsInfo * paths)
 	}
 	if(!best)
 		return false;
-	decisionLog_->line("   GRIND " + std::string(best->getObjectName())
+	decisionLog_->line("   GRIND " + std::string(vcmi180::textOf(best->getObjectName()))
 		+ " at " + best->visitablePos().toString() + " for about "
 		+ std::to_string(int(bestXp)) + " experience");
 	return walk(hero, bestSteps, true);
@@ -3753,7 +3753,7 @@ void OmniAI::logGrindScan(const CGHeroInstance * hero)
 		if(w.kind != WorldObj::Kind::Guard)
 			continue;
 		const auto * obj = dynamic_cast<const CArmedInstance *>(
-			cb->getObj(ObjectInstanceID(w.objId), false));
+			cb->tryGetObj(ObjectInstanceID(w.objId)));
 		if(!obj || (obj->tempOwner.isValidPlayer() && obj->tempOwner == playerID))
 			continue;
 		++known;
@@ -3771,7 +3771,7 @@ void OmniAI::logGrindScan(const CGHeroInstance * hero)
 					* std::max(1.0, double(st.second->getCreature()->getMaxHealth()));
 		const omniai::CombatVerdict v = combatVerdict(hero, obj);
 		std::ostringstream note;
-		note << obj->getObjectName() << " " << obj->visitablePos().toString()
+		note << vcmi180::textOf(obj->getObjectName()) << " " << obj->visitablePos().toString()
 			 << " " << turns << "t " << int(xp) << "xp";
 		if(!v.win)
 		{
@@ -3813,7 +3813,7 @@ void OmniAI::logGrindScan(const CGHeroInstance * hero)
 		cheapTodayXp = std::max(cheapTodayXp, xp);
 	}
 	std::ostringstream o;
-	o << "   GRINDSCAN d" << cb->getDate(Date::DAY) << " " << hero->getNameTranslated()
+	o << "   GRINDSCAN d" << cb->getCalendar().getCurrentDay() << " " << vcmi180::nameOf(hero)
 	  << " army " << hero->getArmyStrength() << " L" << hero->level
 	  << " exp " << hero->exp
 	  << ": known " << known << " noRoute " << noRoute
@@ -3866,13 +3866,13 @@ void OmniAI::logGrindScan(const CGHeroInstance * hero)
 		}
 		++open;
 		if(openNote.empty())
-			openNote = e->getNameTranslated() + " " + std::to_string(uint64_t(e->getArmyStrength()))
+			openNote = vcmi180::nameOf(e) + " " + std::to_string(uint64_t(e->getArmyStrength()))
 				+ " at " + e->visitablePos().toString();
 	}
 	if(foes > 0)
 	{
 		std::ostringstream h;
-		h << "   HUNTSCAN d" << cb->getDate(Date::DAY) << " " << hero->getNameTranslated()
+		h << "   HUNTSCAN d" << cb->getCalendar().getCurrentDay() << " " << vcmi180::nameOf(hero)
 		  << " army " << hero->getArmyStrength() << ": enemy heroes " << foes
 		  << " (at half ours or less " << weakHalf << ") | would lose " << lose
 		  << " | not today " << notToday << " | in a stronger hero's reach " << inReach
@@ -3947,7 +3947,7 @@ bool OmniAI::contactSoon() const
 		return false;
 	if(valueHorizonDays() <= 28.0)
 		return true;
-	const int today = cb->getDate(Date::DAY);
+	const int today = cb->getCalendar().getCurrentDay();
 	for(const auto & kv : foeSeen_)
 	{
 		const FoeSighting & f = kv.second;
@@ -4021,7 +4021,7 @@ void OmniAI::refreshWorldModel()
 {
 	if(!cb)
 		return;
-	const int today = cb->getDate(Date::DAY);
+	const int today = cb->getCalendar().getCurrentDay();
 
 	// A reference hero for measuring a tile's guard - the field hero if we
 	// have one, else whoever is on the board.
@@ -4122,8 +4122,8 @@ void OmniAI::refreshWorldModel()
 		// A tent we already keyed stays visitable but grants nothing -
 		// without the filter it reads as a fresh Visit forever and heroes
 		// keep re-stopping at it.
-		if(const auto * tent = dynamic_cast<const CGKeymasterTent *>(obj))
-			w.reward = tent->wasVisited(playerID) ? 0.0
+		if(obj->ID == Obj::KEYMASTER)
+			w.reward = obj->wasVisited(playerID) ? 0.0
 				: nominalWorth(w.kind);
 		else
 			w.reward = nominalWorth(w.kind);
@@ -4146,7 +4146,7 @@ void OmniAI::refreshTasks()
 {
 	if(!cb)
 		return;
-	const int today = cb->getDate(Date::DAY);
+	const int today = cb->getCalendar().getCurrentDay();
 	if(today == regenDay_)
 		return;
 	regenDay_ = today;
@@ -4172,7 +4172,7 @@ void OmniAI::refreshTasks()
 			continue;
 		if(w.owner == playerID.getNum() || w.guardStr == 0)
 			continue;
-		const CGObjectInstance * obj = cb->getObj(ObjectInstanceID(w.objId), false);
+		const CGObjectInstance * obj = cb->tryGetObj(ObjectInstanceID(w.objId));
 		if(!obj)
 			continue;
 		const CArmedInstance * guard = strongestHostileAt(w.pos, field);
@@ -4215,7 +4215,7 @@ void OmniAI::refreshTasks()
 				bestPrize.heroId = fieldHeroId_;
 				bestPrize.perDay = (worthOf(obj, field) - cost) / double(1 + route.nodes.front().turns);   // S4
 				std::ostringstream o;
-				o << "   PRIZE " << obj->getObjectName() << " at " << obj->visitablePos().toString()
+				o << "   PRIZE " << vcmi180::textOf(obj->getObjectName()) << " at " << obj->visitablePos().toString()
 				  << ": worth " << int(worth) << ", the fight costs " << int(cost)
 				  << " (keeps " << int(v.margin * 100.0 + 0.5) << "%), "
 				  << int(route.nodes.front().turns) << " day(s) off";
@@ -4270,7 +4270,7 @@ void OmniAI::refreshTasks()
 				const CGPathNode * n = sealPaths->getNode(w.pos, EPathfindingLayer::LAND);
 				if(n && n->reachable())
 					continue;   // open already
-				const CGObjectInstance * obj = cb->getObj(ObjectInstanceID(w.objId), false);
+				const CGObjectInstance * obj = cb->tryGetObj(ObjectInstanceID(w.objId));
 				if(!obj)
 					continue;
 				const bool theirs = obj->tempOwner.isValidPlayer() && obj->tempOwner != playerID;
@@ -4309,7 +4309,7 @@ void OmniAI::refreshTasks()
 					if(!cb->getGuardingCreaturePosition(it->coord).isValid())
 						continue;
 					uint64_t strongest = 0;
-					for(const CGObjectInstance * g : cb->getGuardingCreatures(it->coord))
+					for(const CGObjectInstance * g : vcmi180::guardsOf(*cb, it->coord))
 					{
 						const auto * armed = dynamic_cast<const CArmedInstance *>(g);
 						if(armed && uint64_t(armed->getArmyStrength()) >= strongest)
@@ -4325,7 +4325,7 @@ void OmniAI::refreshTasks()
 				sealedS4[sealer] += worthOf(obj, field);
 				if(sealedWhat[sealer].size() < 80)
 					sealedWhat[sealer] += std::string(sealedWhat[sealer].empty() ? "" : ", ")
-						+ obj->getObjectName();
+						+ vcmi180::textOf(obj->getObjectName());
 			}
 			decisionLog_->detail("   SEALSCAN " + std::to_string(scanShut) + " shut, "
 				+ std::to_string(scanRouted) + " routed through guards, "
@@ -4333,7 +4333,7 @@ void OmniAI::refreshTasks()
 			for(const auto & entry : sealed)
 			{
 				const auto * guard = dynamic_cast<const CArmedInstance *>(
-					cb->getObj(ObjectInstanceID(entry.first), false));
+					cb->tryGetObj(ObjectInstanceID(entry.first)));
 				if(!guard || !expectedToWin(field, guard, commitMargin(field)))
 					continue;
 				const omniai::CombatVerdict v = combatVerdict(field, guard);
@@ -4356,7 +4356,7 @@ void OmniAI::refreshTasks()
 					bestPrize.heroId = fieldHeroId_;
 					bestPrize.perDay = (sealedS4[entry.first] - cost) / double(1 + route.nodes.front().turns);   // S4
 					std::ostringstream o;
-					o << "   SEAL " << guard->getObjectName() << " at " << guard->visitablePos().toString()
+					o << "   SEAL " << vcmi180::textOf(guard->getObjectName()) << " at " << guard->visitablePos().toString()
 					  << " seals " << int(entry.second) << " (" << sealedWhat[entry.first] << "), the fight costs "
 					  << int(cost) << " (keeps " << int(v.margin * 100.0 + 0.5) << "%), "
 					  << int(route.nodes.front().turns) << " day(s) off";
@@ -4383,7 +4383,7 @@ void OmniAI::refreshTasks()
 		t.pos = d.pos;
 		t.str = d.str;
 		const auto * obj = dynamic_cast<const CArmedInstance *>(
-			cb->getObj(ObjectInstanceID(d.objId), false));
+			cb->tryGetObj(ObjectInstanceID(d.objId)));
 		t.ready = obj && field && expectedToWin(field, obj, commitMargin(field));
 		if(field)
 			t.heroId = fieldHeroId_;
@@ -4440,7 +4440,7 @@ void OmniAI::refreshTasks()
 			if(w.owner == playerID.getNum() || w.guardStr != 0)
 				continue;   // ours, or still behind a guard
 			const CGObjectInstance * obj =
-				cb->getObj(ObjectInstanceID(w.objId), false);
+				cb->tryGetObj(ObjectInstanceID(w.objId));
 			if(!obj)
 				continue;
 			RegTask t;
@@ -4551,7 +4551,7 @@ void OmniAI::refreshTasks()
 			&& v.margin >= (lastKnownTownOf(town) ? DECISIVE_MARGIN : commitMargin(cap, 0.25))
 			&& defenderAvailable();
 		if(routeFenced)
-			decisionLog_->detail("capture of " + town->getNameTranslated()
+			decisionLog_->detail("capture of " + vcmi180::nameOf(town)
 				+ " parked: route crosses a deferred fight");
 		if(t.ready)
 		{
@@ -4562,7 +4562,7 @@ void OmniAI::refreshTasks()
 			double capDays = 1000.0;
 			if(capPaths && capPaths->getPath(capRoute, t.pos) && !capRoute.nodes.empty())
 				capDays = double(capRoute.nodes.front().turns) + std::clamp(1.0
-					- double(capRoute.nodes.front().moveRemains) / double(std::max(1, cap->movementPointsLimit(true))),
+					- double(capRoute.nodes.front().moveRemains) / double(std::max(1, vcmi180::movementLimit(cap, true))),
 					0.0, 1.0);
 			t.perDay = (worthOf(town, cap) - (1.0 - v.margin) * double(cap->getArmyStrength())) / (1.0 + capDays);
 		}
@@ -4576,7 +4576,7 @@ void OmniAI::refreshTasks()
 	for(const auto & kv : freshlyCaptured_)
 	{
 		const CGTownInstance * town = dynamic_cast<const CGTownInstance *>(
-			cb->getObj(ObjectInstanceID(kv.first), false));
+			cb->tryGetObj(ObjectInstanceID(kv.first)));
 		if(!town || town->tempOwner != playerID)
 			continue;
 		if(town->getGarrisonHero() || town->getVisitingHero())
@@ -4634,13 +4634,13 @@ bool OmniAI::runRegistryTask(const CGHeroInstance * hero, CPathsInfo * paths)
 		{
 			// The evaluator cleared it - walk onto the guard and open the route.
 			const auto * obj = dynamic_cast<const CArmedInstance *>(
-				cb->getObj(ObjectInstanceID(t->objId), false));
+				cb->tryGetObj(ObjectInstanceID(t->objId)));
 			if(!obj)
 				return false;
 			std::vector<int3> steps = stepsToward(paths, hero, obj->visitablePos());
 			if(steps.empty())
 				return false;
-			decisionLog_->line("   TASK guard " + std::string(obj->getObjectName())
+			decisionLog_->line("   TASK guard " + std::string(vcmi180::textOf(obj->getObjectName()))
 				+ " at " + obj->visitablePos().toString() + ", "
 				+ std::to_string(steps.size()) + " steps");
 			return walk(hero, steps);
@@ -4648,7 +4648,7 @@ bool OmniAI::runRegistryTask(const CGHeroInstance * hero, CPathsInfo * paths)
 		case RegTask::Kind::Deliver:
 		{
 			const auto * town = dynamic_cast<const CGTownInstance *>(
-				cb->getObj(ObjectInstanceID(t->objId), false));
+				cb->tryGetObj(ObjectInstanceID(t->objId)));
 			const CGHeroInstance * field = cb->getHero(ObjectInstanceID(fieldHeroId_));
 			if(!town || !field)
 				return false;
@@ -4696,7 +4696,7 @@ bool OmniAI::runRegistryTask(const CGHeroInstance * hero, CPathsInfo * paths)
 			std::vector<int3> steps = stepsToward(paths, hero, dest);
 			if(steps.empty())
 				return false;
-			decisionLog_->line("   TASK deliver " + town->getNameTranslated()
+			decisionLog_->line("   TASK deliver " + vcmi180::nameOf(town)
 				+ (loaded ? " -> field" : " -> pickup") + ", carrying "
 				+ std::to_string(uint64_t(hero->getArmyStrength())));
 			return walk(hero, steps);
@@ -4704,20 +4704,20 @@ bool OmniAI::runRegistryTask(const CGHeroInstance * hero, CPathsInfo * paths)
 		case RegTask::Kind::Capture:
 		{
 			const auto * town = dynamic_cast<const CGTownInstance *>(
-				cb->getObj(ObjectInstanceID(t->objId), false));
+				cb->tryGetObj(ObjectInstanceID(t->objId)));
 			if(!town)
 				return false;
 			std::vector<int3> steps = stepsToward(paths, hero, town->visitablePos());
 			if(steps.empty())
 				return false;
-			decisionLog_->line("   TASK capture " + town->getNameTranslated()
+			decisionLog_->line("   TASK capture " + vcmi180::nameOf(town)
 				+ " - evaluator clears the garrison");
 			return walk(hero, steps);
 		}
 		case RegTask::Kind::Hold:
 		{
 			const auto * town = dynamic_cast<const CGTownInstance *>(
-				cb->getObj(ObjectInstanceID(t->objId), false));
+				cb->tryGetObj(ObjectInstanceID(t->objId)));
 			if(!town || town->tempOwner != playerID)
 				return false;
 			// Seat the defender: on the walls it is the town's army, not a
@@ -4733,7 +4733,7 @@ bool OmniAI::runRegistryTask(const CGHeroInstance * hero, CPathsInfo * paths)
 			std::vector<int3> steps = stepsToward(paths, hero, town->visitablePos());
 			if(steps.empty())
 				return false;
-			decisionLog_->line("   TASK hold " + town->getNameTranslated()
+			decisionLog_->line("   TASK hold " + vcmi180::nameOf(town)
 				+ " - routing a defender to live on it");
 			return walk(hero, steps);
 		}
@@ -4758,7 +4758,7 @@ bool OmniAI::runCollectTask(const CGHeroInstance * hero, CPathsInfo * paths)
 	if(!t || t->kind != RegTask::Kind::Collect)
 		return false;
 	const CGObjectInstance * obj =
-		cb->getObj(ObjectInstanceID(t->objId), false);
+		cb->tryGetObj(ObjectInstanceID(t->objId));
 	if(!obj)
 		return false;
 	std::vector<int3> steps = stepsToward(paths, hero, obj->visitablePos());
@@ -4812,7 +4812,7 @@ bool OmniAI::conquestMarch(const CGHeroInstance * hero, CPathsInfo * paths)
 	if(conquestTargetId_ >= 0)
 	{
 		target = dynamic_cast<const CGTownInstance *>(
-			cb->getObj(ObjectInstanceID(conquestTargetId_), false));
+			cb->tryGetObj(ObjectInstanceID(conquestTargetId_)));
 		if(target && target->tempOwner != playerID)
 		{
 			CGPath probe;
@@ -4841,7 +4841,7 @@ bool OmniAI::conquestMarch(const CGHeroInstance * hero, CPathsInfo * paths)
 				// weakest-hostile press below does.
 				if(v.win && v.margin >= std::max(0.20, commitMargin(hero, 0.25))
 					&& pressToward(hero, paths, target->visitablePos(),
-						"   SIEGE PRESS toward " + target->getNameTranslated()
+						"   SIEGE PRESS toward " + vcmi180::nameOf(target)
 							+ " at " + target->visitablePos().toString(),
 						nullptr, nullptr, true))
 					return true;
@@ -4901,7 +4901,7 @@ bool OmniAI::conquestMarch(const CGHeroInstance * hero, CPathsInfo * paths)
 			CGPath probe;
 			const bool pathable = paths->getPath(probe, weakAny->visitablePos());
 			decisionLog_->detail("no takeable town: weakest is "
-				+ weakAny->getNameTranslated() + " at "
+				+ vcmi180::nameOf(weakAny) + " at "
 				+ std::to_string(uint64_t(weakestAny)) + " vs our "
 				+ std::to_string(uint64_t(attack)) + " (needs "
 				+ std::to_string(uint64_t(weakestAny * 1.3)) + "), "
@@ -4932,7 +4932,7 @@ bool OmniAI::conquestMarch(const CGHeroInstance * hero, CPathsInfo * paths)
 			if(!pathable && v.win && v.margin >= (lastKnownTownOf(weakAny)
 					? DECISIVE_MARGIN : std::max(0.20, commitMargin(hero, 0.25)))
 				&& pressToward(hero, paths, weakAny->visitablePos(),
-					"   SIEGE PRESS toward " + weakAny->getNameTranslated()
+					"   SIEGE PRESS toward " + vcmi180::nameOf(weakAny)
 						+ " at " + weakAny->visitablePos().toString(),
 					nullptr, nullptr, true))
 				return true;
@@ -4948,7 +4948,7 @@ bool OmniAI::conquestMarch(const CGHeroInstance * hero, CPathsInfo * paths)
 		return false;
 	}
 	std::ostringstream o;
-	o << "   MARCH on " << target->getNameTranslated() << ", garrison "
+	o << "   MARCH on " << vcmi180::nameOf(target) << ", garrison "
 	  << uint64_t(townDefenseStrength(target)) << " vs our " << uint64_t(attack);
 	decisionLog_->line(o.str());
 	targetedThisTurn_.insert(target->id.getNum());
@@ -4978,7 +4978,7 @@ bool OmniAI::resupplyMarch(const CGHeroInstance * hero, CPathsInfo * paths)
 	auto drop = [&](const char * why, bool cooldown = true) {
 		if(cooldown && resupplyTownId_ >= 0)
 			resupplyCooldown_[resupplyTownId_] =
-				cb->getDate(Date::DAY) + RESUPPLY_COOLDOWN_DAYS;
+				cb->getCalendar().getCurrentDay() + RESUPPLY_COOLDOWN_DAYS;
 		resupplyTownId_ = -1;
 		resupplyTurnsLeft_ = 0;
 		decisionLog_->detail(std::string("resupply march dropped: ") + why);
@@ -5002,7 +5002,7 @@ bool OmniAI::resupplyMarch(const CGHeroInstance * hero, CPathsInfo * paths)
 
 	// Stand on the reachable tile that best approaches the town.
 	if(!pressToward(hero, paths, gate,
-		"   RESUPPLY toward " + town->getNameTranslated()
+		"   RESUPPLY toward " + vcmi180::nameOf(town)
 			+ " at " + gate.toString()))
 		return drop("nothing reachable gets closer or uncovers anything");
 	return true;
@@ -5223,7 +5223,7 @@ bool OmniAI::sallyOut(const CGHeroInstance * hero, CPathsInfo * paths)
 			if(!home.empty())
 			{
 				decisionLog_->line("   SALLY reloading at "
-					+ town->getNameTranslated() + " - pool "
+					+ vcmi180::nameOf(town) + " - pool "
 					+ std::to_string(uint64_t(townPool(town)))
 					+ " against " + std::to_string(uint64_t(ours0))
 					+ " in the saddle");
@@ -5263,11 +5263,11 @@ bool OmniAI::sallyOut(const CGHeroInstance * hero, CPathsInfo * paths)
 				}
 				if(join)
 				{
-					decisionLog_->line("   POOL " + hero->getNameTranslated() + " ("
+					decisionLog_->line("   POOL " + vcmi180::nameOf(hero) + " ("
 						+ std::to_string(uint64_t(ours0)) + ") joins "
-						+ join->getNameTranslated() + " ("
+						+ vcmi180::nameOf(join) + " ("
 						+ std::to_string(uint64_t(join->getArmyStrength()))
-						+ ") at the seal toward " + target->getNameTranslated());
+						+ ") at the seal toward " + vcmi180::nameOf(target));
 					if(walk(hero, joinSteps, true))
 						return true;
 				}
@@ -5275,7 +5275,7 @@ bool OmniAI::sallyOut(const CGHeroInstance * hero, CPathsInfo * paths)
 			if(ours0 >= refStr * 0.5)
 			{
 				decisionLog_->line("   SALLY holding at the seal toward "
-					+ target->getNameTranslated() + ", carrying "
+					+ vcmi180::nameOf(target) + ", carrying "
 					+ std::to_string(uint64_t(ours0)));
 				// Holding in place still counts toward saturation: the
 				// hero's own tile is the endpoint it keeps choosing.
@@ -5309,7 +5309,7 @@ bool OmniAI::sallyOut(const CGHeroInstance * hero, CPathsInfo * paths)
 		const CArmedInstance * sallyBlocker = nullptr;
 		int3 sallyTile;
 		const bool sallyMoved = pressToward(hero, paths, target->visitablePos(),
-			"   SALLY to " + target->getNameTranslated()
+			"   SALLY to " + vcmi180::nameOf(target)
 				+ " at " + target->visitablePos().toString(),
 			&sallyBlocker, &sallyTile);
 		// The seal guard keeping the outside hero out is the same kind of
@@ -5461,10 +5461,10 @@ void OmniAI::consolidateTownDefence()
 					handOver(weak, strong);
 				if(visStronger)
 					swapGarrisonChecked(town);
-				decisionLog_->line("  WALLS " + town->getNameTranslated() + ": "
-					+ strong->getNameTranslated() + " holds the garrison with "
+				decisionLog_->line("  WALLS " + vcmi180::nameOf(town) + ": "
+					+ vcmi180::nameOf(strong) + " holds the garrison with "
 					+ std::to_string(uint64_t(strong->getArmyStrength())) + ", "
-					+ weak->getNameTranslated() + " at the door would fight outside alone");
+					+ vcmi180::nameOf(weak) + " at the door would fight outside alone");
 			}
 		}
 
@@ -5490,9 +5490,9 @@ void OmniAI::consolidateTownDefence()
 			continue;   // it cannot get in today anyway
 		if(!gar)
 		{
-			decisionLog_->line("  DOOR " + town->getNameTranslated() + ": "
-				+ vis->getNameTranslated() + " steps into the garrison so "
-				+ field->getNameTranslated() + " can come in");
+			decisionLog_->line("  DOOR " + vcmi180::nameOf(town) + ": "
+				+ vcmi180::nameOf(vis) + " steps into the garrison so "
+				+ vcmi180::nameOf(field) + " can come in");
 			swapGarrisonChecked(town);
 		}
 		else if(auto vp = pathCache_->getPathsInfo(vis))
@@ -5504,9 +5504,9 @@ void OmniAI::consolidateTownDefence()
 			if(vis->stacksCount() > 1)
 				handOver(vis, gar);
 			if(retreatMove(vis, vpi))
-				decisionLog_->line("  DOOR " + town->getNameTranslated() + ": "
-					+ vis->getNameTranslated() + " leaves so "
-					+ field->getNameTranslated() + " can come in");
+				decisionLog_->line("  DOOR " + vcmi180::nameOf(town) + ": "
+					+ vcmi180::nameOf(vis) + " leaves so "
+					+ vcmi180::nameOf(field) + " can come in");
 			// Cornered: no tile farther from the attacker than the town, so
 			// retreatMove stays and the door stays shut. R7t_duel r20 day 2
 			// and r04 day 3, blue's town in the map's corner: the field hero
@@ -5517,9 +5517,9 @@ void OmniAI::consolidateTownDefence()
 			else if(const CGHeroInstance * foe = strongestThreatNear(town))
 			{
 				if(evacuateTown(vis, foe->visitablePos(), vpi, false))
-					decisionLog_->line("  DOOR " + town->getNameTranslated() + ": "
-						+ vis->getNameTranslated() + " steps aside so "
-						+ field->getNameTranslated() + " can come in");
+					decisionLog_->line("  DOOR " + vcmi180::nameOf(town) + ": "
+						+ vcmi180::nameOf(vis) + " steps aside so "
+						+ vcmi180::nameOf(field) + " can come in");
 			}
 		}
 	}
@@ -5570,7 +5570,7 @@ bool OmniAI::escapeStrongerHero(const CGHeroInstance * hero, CPathsInfo * paths)
 		const int dist = std::max(std::abs(ep.x - hp.x), std::abs(ep.y - hp.y));
 		// Its own movement allowance in straight tiles, the reach walk()
 		// already uses for support heroes; generous on diagonals on purpose.
-		if(dist > e->movementPointsLimit(true) / 100 + 1)
+		if(dist > vcmi180::movementLimit(e, true) / 100 + 1)
 			continue;
 		if(expectedToWin(hero, e, SAFE_SURVIVOR))
 			continue;
@@ -5583,8 +5583,8 @@ bool OmniAI::escapeStrongerHero(const CGHeroInstance * hero, CPathsInfo * paths)
 	if(!danger)
 		return false;
 
-	const std::string who = hero->getNameTranslated() + " (" + roleOf(hero) + ")";
-	const std::string why = " from " + danger->getNameTranslated() + " ("
+	const std::string who = vcmi180::nameOf(hero) + " (" + roleOf(hero) + ")";
+	const std::string why = " from " + vcmi180::nameOf(danger) + " ("
 		+ std::to_string(uint64_t(danger->getArmyStrength())) + " vs our "
 		+ std::to_string(uint64_t(hero->getArmyStrength())) + ", "
 		+ std::to_string(dangerDist) + " tiles)";
@@ -5648,7 +5648,7 @@ bool OmniAI::escapeStrongerHero(const CGHeroInstance * hero, CPathsInfo * paths)
 	if(shelter)
 	{
 		decisionLog_->line("   ESCAPE " + who + why + (shelterHandIn
-			? ": handing the army in at " : ": into ") + shelter->getNameTranslated()
+			? ": handing the army in at " : ": into ") + vcmi180::nameOf(shelter)
 			+ ", " + std::to_string(shelterSteps.size()) + " steps");
 		walk(hero, shelterSteps);
 		if(moved())
@@ -5721,7 +5721,7 @@ bool OmniAI::supplyRun(const CGHeroInstance * hero, CPathsInfo * paths)
 	// hero's path; this is the cheaper version of the same rendezvous.)
 	int3 meetAt = field->visitablePos();
 	const CGObjectInstance * marchDest = conquestTargetId_ >= 0
-		? cb->getObj(ObjectInstanceID(conquestTargetId_), false) : nullptr;
+		? cb->tryGetObj(ObjectInstanceID(conquestTargetId_)) : nullptr;
 	if(marchDest)
 		meetAt = marchDest->visitablePos();
 	std::vector<int3> steps = stepsToward(paths, hero, meetAt);
@@ -5763,7 +5763,7 @@ bool OmniAI::supplyRun(const CGHeroInstance * hero, CPathsInfo * paths)
 		return false;
 
 	std::ostringstream o;
-	o << "   SUPPLY RUN to " << field->getNameTranslated() << " at "
+	o << "   SUPPLY RUN to " << vcmi180::nameOf(field) << " at "
 	  << field->visitablePos().toString() << ", carrying " << uint64_t(ours)
 	  << " against their " << uint64_t(theirs) << ", " << steps.size() << " steps";
 	decisionLog_->line(o.str());
@@ -5796,7 +5796,7 @@ bool OmniAI::probeTowardMine(const CGHeroInstance * hero, CPathsInfo * paths)
 			plannedForOthers.insert(kv.second);
 	const auto mine = minePlan_.find(hero->id.getNum());
 	if(mine != minePlan_.end())
-		best = cb->getObj(ObjectInstanceID(mine->second), false);
+		best = cb->tryGetObj(ObjectInstanceID(mine->second));
 	for(const CGObjectInstance * obj : cb->getAllVisitableObjs())
 	{
 		if(best)
@@ -5834,7 +5834,7 @@ bool OmniAI::probeTowardMine(const CGHeroInstance * hero, CPathsInfo * paths)
 		std::vector<int3> steps = stepsToward(paths, hero, frontier);
 		if(!steps.empty())
 		{
-			decisionLog_->line("   PROBE toward " + std::string(best->getObjectName())
+			decisionLog_->line("   PROBE toward " + std::string(vcmi180::textOf(best->getObjectName()))
 				+ " at " + best->visitablePos().toString() + ", route through fog, "
 				+ std::to_string(steps.size()) + " steps to the fog edge at "
 				+ frontier.toString());
@@ -5843,7 +5843,7 @@ bool OmniAI::probeTowardMine(const CGHeroInstance * hero, CPathsInfo * paths)
 		}
 	}
 	return pressToward(hero, paths, best->visitablePos(),
-		"   PROBE toward " + std::string(best->getObjectName()) + " at "
+		"   PROBE toward " + std::string(vcmi180::textOf(best->getObjectName())) + " at "
 			+ best->visitablePos().toString() + ", its approach is still fog");
 }
 
@@ -5858,7 +5858,7 @@ void OmniAI::planMineProbes()
 	// shortest pair first, one mine per hero, within about two days' walk.
 	if(!cb)
 		return;
-	const int today = cb->getDate(Date::DAY);
+	const int today = cb->getCalendar().getCurrentDay();
 	if(minePlanDay_ == today && minePlanRound_ == currentRound_)
 		return;
 	const bool firstOfDay = minePlanDay_ != today;
@@ -5919,15 +5919,15 @@ void OmniAI::planMineProbes()
 		heroTaken.insert(pr.hero);
 		mineTaken.insert(pr.mine);
 		const CGHeroInstance * h = cb->getHero(ObjectInstanceID(pr.hero));
-		const CGObjectInstance * m = cb->getObj(ObjectInstanceID(pr.mine), false);
+		const CGObjectInstance * m = cb->tryGetObj(ObjectInstanceID(pr.mine));
 		if(!h || !m)
 			continue;
-		o << (o.tellp() > 0 ? "; " : "") << h->getNameTranslated() << " -> " << m->getObjectName()
+		o << (o.tellp() > 0 ? "; " : "") << vcmi180::nameOf(h) << " -> " << vcmi180::textOf(m->getObjectName())
 		  << " " << m->visitablePos().toString() << " (" << pr.len << " by route)";
 		if(pairsJson.size() > 1)
 			pairsJson += ",";
-		pairsJson += JsonObj().str("hero", h->getNameTranslated()).pos("from", h->visitablePos())
-			.str("mine", m->getObjectName()).pos("mine_pos", m->visitablePos()).integer("route", pr.len).done();
+		pairsJson += JsonObj().str("hero", vcmi180::nameOf(h)).pos("from", h->visitablePos())
+			.str("mine", vcmi180::textOf(m->getObjectName())).pos("mine_pos", m->visitablePos()).integer("route", pr.len).done();
 	}
 	if(firstOfDay && !minePlan_.empty())
 	{
@@ -5953,7 +5953,7 @@ std::vector<int> OmniAI::crossingField(const int3 & target, bool water) const
 				const int3 r(q.x + dx, q.y + dy, q.z);
 				if((!dx && !dy) || !cb->isInTheMap(r) || !cb->isVisible(r))
 					continue;
-				const TerrainTile * t = cb->getTile(r, false);
+				const TerrainTile * t = cb->tryGetTile(r);
 				if(t && t->isWater())
 					return true;
 			}
@@ -5963,7 +5963,7 @@ std::vector<int> OmniAI::crossingField(const int3 & target, bool water) const
 	{
 		if(!cb->isVisible(q))
 			return water || !besideWater(q);
-		const TerrainTile * tile = cb->getTile(q, false);
+		const TerrainTile * tile = cb->tryGetTile(q);
 		if(!tile)
 			return true;
 		if(tile->isWater() && !water)
@@ -6052,7 +6052,7 @@ bool OmniAI::seekCrossing(const CGHeroInstance * hero, CPathsInfo * paths)
 	{
 		// Once a day, say where the land route that keeps us ashore runs:
 		// down its step counts to the first unseen tile, the place to look.
-		const int today = cb->getDate(Date::DAY);
+		const int today = cb->getCalendar().getCurrentDay();
 		if(crossingNoteDay_ != today && !cb->isVisible(target))
 		{
 			crossingNoteDay_ = today;
@@ -6127,7 +6127,7 @@ bool OmniAI::seekCrossing(const CGHeroInstance * hero, CPathsInfo * paths)
 	}
 
 	// Stuck at the water's edge with no boat the pathfinder can use.
-	const int today = cb->getDate(Date::DAY);
+	const int today = cb->getCalendar().getCurrentDay();
 	if(hero->inBoat() || boatAskedDay_ == today)
 		return false;
 
@@ -6139,7 +6139,7 @@ bool OmniAI::seekCrossing(const CGHeroInstance * hero, CPathsInfo * paths)
 			&& hero->canCastThisSpell(spell) && hero->mana >= hero->getSpellCost(spell))
 		{
 			boatAskedDay_ = today;
-			decisionLog_->line("   SUMMON BOAT " + hero->getNameTranslated() + " at "
+			decisionLog_->line("   SUMMON BOAT " + vcmi180::nameOf(hero) + " at "
 				+ hp.toString() + " toward " + target.toString());
 			cb->castSpell(hero, SpellID(SpellID::SUMMON_BOAT));
 			return true;
@@ -6170,8 +6170,8 @@ bool OmniAI::seekCrossing(const CGHeroInstance * hero, CPathsInfo * paths)
 		if(!purse.canAfford(cost))
 			continue;
 		boatAskedDay_ = today;
-		decisionLog_->line("   BUILD BOAT at " + obj->getObjectName() + " "
-			+ obj->visitablePos().toString() + " for " + hero->getNameTranslated()
+		decisionLog_->line("   BUILD BOAT at " + vcmi180::textOf(obj->getObjectName()) + " "
+			+ obj->visitablePos().toString() + " for " + vcmi180::nameOf(hero)
 			+ ", toward " + target.toString());
 		cb->buildBoat(yard);
 		return true;
@@ -6188,7 +6188,7 @@ bool OmniAI::seekCrossing(const CGHeroInstance * hero, CPathsInfo * paths)
 		if(cb->canBuildStructure(town, BuildingID::SHIPYARD) != EBuildingState::ALLOWED)
 			continue;
 		boatAskedDay_ = today;
-		decisionLog_->line("   SHIPYARD raised in " + town->getNameTranslated()
+		decisionLog_->line("   SHIPYARD raised in " + vcmi180::nameOf(town)
 			+ ": the way to " + target.toString() + " is across water");
 		cb->buildBuilding(town, BuildingID(BuildingID::SHIPYARD));
 		return true;
@@ -6374,7 +6374,7 @@ bool OmniAI::grabScarceMine(const CGHeroInstance * hero, CPathsInfo * paths)
 		return false;
 
 	std::ostringstream o;
-	o << "   MINE RUN to " << best->getObjectName() << " at "
+	o << "   MINE RUN to " << vcmi180::textOf(best->getObjectName()) << " at "
 	  << best->visitablePos().toString() << ", " << bestSteps.size()
 	  << " steps, " << (anyWanted ? "wanted, " : "")
 	  << "scarcity " << std::fixed << std::setprecision(2)
@@ -6458,8 +6458,8 @@ bool OmniAI::holdTheFort(const CGHeroInstance * hero, CPathsInfo * paths)
 					? cb->getHero(ObjectInstanceID(fieldHeroId_)) : nullptr;
 				if(!field || hero->getArmyStrength() <= field->getArmyStrength())
 					depositArmy(hero, town);
-				decisionLog_->line("   GARRISON " + town->getNameTranslated()
-					+ ", " + hero->getNameTranslated() + " is holding it");
+				decisionLog_->line("   GARRISON " + vcmi180::nameOf(town)
+					+ ", " + vcmi180::nameOf(hero) + " is holding it");
 				return true;
 			}
 			// Somebody else already holds this one, and we are standing in
@@ -6476,8 +6476,8 @@ bool OmniAI::holdTheFort(const CGHeroInstance * hero, CPathsInfo * paths)
 			// slot IS the post, whoever is passing through the door.
 			if(town->getGarrisonHero() == hero)
 			{
-				decisionLog_->line("   GARRISON " + town->getNameTranslated()
-					+ ", " + hero->getNameTranslated() + " is holding it");
+				decisionLog_->line("   GARRISON " + vcmi180::nameOf(town)
+					+ ", " + vcmi180::nameOf(hero) + " is holding it");
 				return true;
 			}
 			continue;
@@ -6567,9 +6567,9 @@ bool OmniAI::holdTheFort(const CGHeroInstance * hero, CPathsInfo * paths)
 			}
 			if(safe)
 			{
-				decisionLog_->detail(best->getNameTranslated()
+				decisionLog_->detail(vcmi180::nameOf(best)
 					+ " is exposed and too far to reach this turn; heading to "
-					+ safe->getNameTranslated() + " instead, out of the open");
+					+ vcmi180::nameOf(safe) + " instead, out of the open");
 				best = safe;
 				bestSteps = std::move(safeSteps);
 			}
@@ -6577,7 +6577,7 @@ bool OmniAI::holdTheFort(const CGHeroInstance * hero, CPathsInfo * paths)
 	}
 
 	std::ostringstream o;
-	o << "   TO POST at " << best->getNameTranslated() << ", "
+	o << "   TO POST at " << vcmi180::nameOf(best) << ", "
 	  << bestSteps.size() << " steps";
 	decisionLog_->line(o.str());
 	targetedThisTurn_.insert(best->id.getNum());
@@ -6609,7 +6609,7 @@ bool OmniAI::pocketHold(const CGHeroInstance * hero, CPathsInfo * paths)
 			if(town->getVisitingHero() == hero)
 				swapGarrisonChecked(town);
 			decisionLog_->line("   POCKET HOLD garrisoned in "
-				+ town->getNameTranslated());
+				+ vcmi180::nameOf(town));
 			return true;
 		}
 		// Another of our heroes already stands in the door: walking onto it is
@@ -6627,7 +6627,7 @@ bool OmniAI::pocketHold(const CGHeroInstance * hero, CPathsInfo * paths)
 	}
 	if(!best)
 		return false;
-	decisionLog_->line("   POCKET HOLD to " + best->getNameTranslated()
+	decisionLog_->line("   POCKET HOLD to " + vcmi180::nameOf(best)
 		+ ", " + std::to_string(bestSteps.size()) + " steps");
 	targetedThisTurn_.insert(best->id.getNum());
 	return walk(hero, bestSteps);
@@ -6664,7 +6664,7 @@ bool OmniAI::collectorCircuit(const CGHeroInstance * hero, CPathsInfo * paths)
 	if(!cb || !hero || !paths)
 		return false;
 
-	const int week = cb->getDate(Date::DAY) / 7;
+	const int week = cb->getCalendar().getCurrentDay() / 7;
 	const double ours = double(std::max<uint64_t>(1, hero->getArmyStrength()));
 	const double danger = omniai::LearningStore::instance().dangerThreshold();
 
@@ -6681,7 +6681,7 @@ bool OmniAI::collectorCircuit(const CGHeroInstance * hero, CPathsInfo * paths)
 				std::vector<int3> steps = stepsToward(paths, hero, field->visitablePos());
 				if(!steps.empty() && safePrefix(hero, steps, true) == steps.size())
 				{
-					decisionLog_->line("   COURIER artifacts to " + field->getNameTranslated()
+					decisionLog_->line("   COURIER artifacts to " + vcmi180::nameOf(field)
 						+ ", " + std::to_string(steps.size()) + " steps");
 					return walk(hero, steps, true);
 				}
@@ -6806,7 +6806,7 @@ bool OmniAI::collectorCircuit(const CGHeroInstance * hero, CPathsInfo * paths)
 	if(best && !bagsFull)
 	{
 		std::ostringstream o;
-		o << "   COLLECT " << best->getObjectName() << " at "
+		o << "   COLLECT " << vcmi180::textOf(best->getObjectName()) << " at "
 		  << best->visitablePos().toString() << ", " << bestSteps.size() << " steps";
 		decisionLog_->line(o.str());
 		targetedThisTurn_.insert(best->id.getNum());
@@ -6850,7 +6850,7 @@ bool OmniAI::collectorCircuit(const CGHeroInstance * hero, CPathsInfo * paths)
 		return true;
 	}
 	std::ostringstream o;
-	o << "   DEPOSIT RUN to " << home->getNameTranslated()
+	o << "   DEPOSIT RUN to " << vcmi180::nameOf(home)
 	  << ", " << homeSteps.size() << " steps";
 	decisionLog_->line(o.str());
 	return walk(hero, homeSteps);
@@ -6933,7 +6933,7 @@ bool OmniAI::leashAllows(const CGHeroInstance * hero, const int3 & end) const
 	// four of our eight mines on that map (13-27 tiles out) out of bounds
 	// for the only hero that can clear their guards; Nullkiller held 13-15
 	// of the 16 by day 19-28.
-	const int LEASH = std::max(10, hero->movementPointsLimit(true) / 100);
+	const int LEASH = std::max(10, vcmi180::movementLimit(hero, true) / 100);
 	const int3 ap = home->visitablePos();
 	const auto cheb = [&](const int3 & p)
 	{
@@ -6949,10 +6949,10 @@ bool OmniAI::leashAllows(const CGHeroInstance * hero, const int3 & end) const
 	// DEFEND walk two tiles short. A step on this field is straight (100)
 	// or diagonal (141) movement; 120 per step is the middle, so the budget
 	// is what one day actually walks.
-	if(leashFieldDay_ != cb->getDate(Date::DAY) || leashFieldHome_ != ap)
+	if(leashFieldDay_ != cb->getCalendar().getCurrentDay() || leashFieldHome_ != ap)
 	{
 		leashField_ = crossingField(ap, false);
-		leashFieldDay_ = cb->getDate(Date::DAY);
+		leashFieldDay_ = cb->getCalendar().getCurrentDay();
 		leashFieldHome_ = ap;
 	}
 	const auto walking = [&](const int3 & p)
@@ -6965,7 +6965,7 @@ bool OmniAI::leashAllows(const CGHeroInstance * hero, const int3 & end) const
 	const int stepsNow = walking(hero->visitablePos());
 	if(stepsEnd < 0 || stepsNow < 0)
 		return cheb(end) <= LEASH || cheb(end) <= cheb(hero->visitablePos());
-	const int STEPS = std::max(8, hero->movementPointsLimit(true) / 120);
+	const int STEPS = std::max(8, vcmi180::movementLimit(hero, true) / 120);
 	if(stepsEnd <= STEPS || stepsEnd <= stepsNow)
 		return true;
 
@@ -6979,7 +6979,7 @@ bool OmniAI::leashAllows(const CGHeroInstance * hero, const int3 & end) const
 	// projected 4.5% a day, as there); each day since a sighting is a day
 	// it may have spent walking at us. With no sighting at all, the start
 	// the map declares for the enemy stands in for its main.
-	const int today = cb->getDate(Date::DAY);
+	const int today = cb->getCalendar().getCurrentDay();
 	const int ourDays = (stepsEnd + STEPS - 1) / STEPS;
 	uint64_t holds = uint64_t(home->getArmyStrength());
 	if(const CGHeroInstance * gh = home->getGarrisonHero())
@@ -7053,7 +7053,7 @@ bool OmniAI::sweepNearbyLoot(const CGHeroInstance * hero, CPathsInfo * paths)
 	}
 	if(!best)
 		return false;
-	decisionLog_->line("   SWEEP " + std::string(best->getObjectName()) + " at "
+	decisionLog_->line("   SWEEP " + std::string(vcmi180::textOf(best->getObjectName())) + " at "
 		+ best->visitablePos().toString() + ", " + std::to_string(bestSteps.size()) + " steps");
 	return walk(hero, bestSteps);
 }
@@ -7217,14 +7217,14 @@ bool OmniAI::walk(const CGHeroInstance * hero, const std::vector<int3> & steps,
 			visibleFoes.insert(e->id.getNum());
 			if(double(e->getArmyStrength()) <= ours)
 				continue;
-			threats.push_back({e->visitablePos(), e->movementPointsLimit(true) / 100 + 1});
+			threats.push_back({e->visitablePos(), vcmi180::movementLimit(e, true) / 100 + 1});
 		}
 		// A strong enemy seen yesterday and not today is still out there. J3
 		// MapGen s17 blue lost seven heroes in three days to one 10.6k hero
 		// that was out of sight when each of them moved. Counted for one day,
 		// with the reach it could have covered in the day it was unseen
 		// (double); older sightings are too vague to freeze a hero on.
-		const int today = cb->getDate(Date::DAY);
+		const int today = cb->getCalendar().getCurrentDay();
 		for(const auto & kv : foeSeen_)
 		{
 			if(visibleFoes.count(kv.first) || kv.second.day < today - 1)
@@ -7267,7 +7267,7 @@ bool OmniAI::walk(const CGHeroInstance * hero, const std::vector<int3> & steps,
 			}
 			if(safe < n)
 			{
-				decisionLog_->line("   HELD " + hero->getNameTranslated() + " ("
+				decisionLog_->line("   HELD " + vcmi180::nameOf(hero) + " ("
 					+ roleOf(hero) + ") short of " + tileOf(steps[n - 1]).toString()
 					+ ": a stronger enemy hero reaches it, "
 					+ std::to_string(safe) + " of " + std::to_string(n) + " steps kept");
@@ -7323,7 +7323,7 @@ void OmniAI::depositArmy(const CGHeroInstance * hero, const CGTownInstance * tow
 		++moved;
 	if(moved)
 		decisionLog_->line("  DEPOSIT " + std::to_string(moved)
-			+ " stack(s) in " + town->getNameTranslated());
+			+ " stack(s) in " + vcmi180::nameOf(town));
 }
 
 void OmniAI::leaveHoldingGarrison(const CGHeroInstance * hero, const CGTownInstance * town)
@@ -7360,7 +7360,7 @@ void OmniAI::leaveHoldingGarrison(const CGHeroInstance * hero, const CGTownInsta
 	if(!moveOneStack(hero, town, carried.front().first))
 		return;
 	decisionLog_->line("  HOLD GARRISON left a stack holding "
-		+ town->getNameTranslated() + ", " + hero->getNameTranslated()
+		+ vcmi180::nameOf(town) + ", " + vcmi180::nameOf(hero)
 		+ " walks on with " + std::to_string(uint64_t(hero->getArmyStrength())));
 }
 
@@ -7511,7 +7511,7 @@ bool OmniAI::hireHeroIfNone()
 				if(cost <= gold && cost > afterHire)
 				{
 					decisionLog_->detail("hire held back: "
-						+ town->getNameTranslated() + " can raise building "
+						+ vcmi180::nameOf(town) + " can raise building "
 						+ std::to_string(entry.first.getNum()) + " today for "
 						+ std::to_string(cost) + " and the hire would leave "
 						+ std::to_string(afterHire));
@@ -7528,7 +7528,7 @@ bool OmniAI::hireHeroIfNone()
 		const auto heroes = cb->getAvailableHeroes(town);
 		if(heroes.empty())
 		{
-			decisionLog_->detail("tavern in " + town->getNameTranslated()
+			decisionLog_->detail("tavern in " + vcmi180::nameOf(town)
 				+ " has nobody on offer");
 			continue;
 		}
@@ -7566,13 +7566,13 @@ bool OmniAI::hireHeroIfNone()
 						const int3 q(tp.x + dx, tp.y + dy, tp.z);
 						if(!cb->isInTheMap(q))
 							continue;
-						const TerrainTile * tt = cb->getTile(q, false);
+						const TerrainTile * tt = cb->tryGetTile(q);
 						if(!tt || tt->blocked())
 							continue;
 						bool occupied = false;
 						for(const auto & oid : tt->visitableObjects)
 							if(dynamic_cast<const CGHeroInstance *>(
-								cb->getObj(oid, false)))
+								cb->tryGetObj(oid)))
 								occupied = true;
 						if(occupied)
 							continue;
@@ -7581,8 +7581,8 @@ bool OmniAI::hireHeroIfNone()
 						// ("not neighboring", day 1). Off: no change in play.
 						dispatcher_->moveHero(visitor, {sw("DW") ? visitor->convertFromVisitablePos(q) : q}, false);
 						if(sw("DW") && sw("OB"))   // the Reviewer's 08:34 note: count the step itself, not the refusals
-							decisionLog_->line("   DW doorway step: " + visitor->getNameTranslated() + " out of "
-								+ town->getNameTranslated() + " to " + q.toString() + ", day " + std::to_string(cb->getDate(Date::DAY)));
+							decisionLog_->line("   DW doorway step: " + vcmi180::nameOf(visitor) + " out of "
+								+ vcmi180::nameOf(town) + " to " + q.toString() + ", day " + std::to_string(cb->getCalendar().getCurrentDay()));
 					}
 				if(town->getVisitingHero())
 					continue;   // boxed in - slot stays taken today
@@ -7599,7 +7599,7 @@ bool OmniAI::hireHeroIfNone()
 			? "  no heroes left, hiring one in "
 			: surplusHire ? "  SURPLUS HIRE for its army, in "
 			: "  hiring hero to hold the towns, in ")
-			+ town->getNameTranslated() + ": " + pickHero->getNameTranslated()
+			+ vcmi180::nameOf(town) + ": " + vcmi180::nameOf(pickHero)
 			+ " with army " + std::to_string(uint64_t(pickHero->getArmyStrength()))
 			+ " of " + std::to_string(heroes.size()) + " on offer");
 		cb->recruitHero(town, pickHero);
@@ -7635,7 +7635,7 @@ bool OmniAI::hireHeroIfNone()
 		const EBuildingState st = cb->canBuildStructure(town, BuildingID::TAVERN);
 		if(st == EBuildingState::ALLOWED || st == EBuildingState::PREREQUIRES
 			|| st == EBuildingState::MISSING_BASE || st == EBuildingState::NO_RESOURCES)
-			canRaise = town->getNameTranslated();
+			canRaise = vcmi180::nameOf(town);
 	}
 	if(!anyTavern)
 		decisionLog_->detail(canRaise.empty()
@@ -7663,7 +7663,7 @@ void OmniAI::assessPosture()
 			ourBest = std::max<uint64_t>(ourBest, h->getArmyStrength());
 
 	uint64_t theirBest = 0;
-	const int today = cb->getDate(Date::DAY);
+	const int today = cb->getCalendar().getCurrentDay();
 	{
 		std::lock_guard lock(seenMutex_);
 		for(const int32_t id : removedIds_)
@@ -7682,7 +7682,7 @@ void OmniAI::assessPosture()
 			const bool moved = prev != foeSeen_.end()
 				&& (prev->second.moved || prev->second.pos != h->visitablePos());
 			foeSeen_[h->id.getNum()] = { double(h->getArmyStrength()), today,
-				h->visitablePos(), h->movementPointsLimit(true) / 100 + 1, moved,
+				h->visitablePos(), vcmi180::movementLimit(h, true) / 100 + 1, moved,
 				int(h->getPrimSkillLevel(PrimarySkill::ATTACK)), int(h->getPrimSkillLevel(PrimarySkill::DEFENSE)) };
 			foeEverSeen_ = true;
 		}
@@ -7755,7 +7755,7 @@ double OmniAI::strategicBonus(const CGObjectInstance * obj) const
 	// long game does not send this to infinity.
 	constexpr int PHASE_RAMP_DAYS = 56;
 	constexpr double LATE_GAME_BOOST = 1.0;   // +100% at the ramp's end
-	const int day = cb ? cb->getDate(Date::DAY) : 0;
+	const int day = cb ? cb->getCalendar().getCurrentDay() : 0;
 	const double phase = std::min(1.0, double(day) / double(PHASE_RAMP_DAYS));
 	return base * (1.0 + LATE_GAME_BOOST * phase);
 }
@@ -7819,8 +7819,8 @@ void OmniAI::assessThreats()
 			{
 				worst = strength;
 				std::ostringstream o;
-				o << "  THREAT: " << e->getNameTranslated() << " is " << dist
-				  << " tiles from " << town->getNameTranslated()
+				o << "  THREAT: " << vcmi180::nameOf(e) << " is " << dist
+				  << " tiles from " << vcmi180::nameOf(town)
 				  << ", strength " << strength;
 				decisionLog_->line(o.str());
 			}
@@ -7843,7 +7843,7 @@ void OmniAI::assessThreats()
 		const int3 msize = cb->getMapSize();
 		const CGHeroInstance * field = fieldHeroId_ >= 0
 			? cb->getHero(ObjectInstanceID(fieldHeroId_)) : nullptr;
-		const int today = cb->getDate(Date::DAY);
+		const int today = cb->getCalendar().getCurrentDay();
 		auto cheb = [](const int3 & a, const int3 & b)
 		{
 			return std::max(std::abs(a.x - b.x), std::abs(a.y - b.y));
@@ -7857,7 +7857,7 @@ void OmniAI::assessThreats()
 				int fieldDays = 0;
 				if(field && field->visitablePos().z == tp.z)
 				{
-					const int fr = std::max(1, int(field->movementPointsLimit(true) / 100) + 1);
+					const int fr = std::max(1, int(vcmi180::movementLimit(field, true) / 100) + 1);
 					fieldDays = (cheb(field->visitablePos(), tp) + fr - 1) / fr;
 				}
 				// Walls count for half again, the same credit the posture
@@ -7893,7 +7893,7 @@ void OmniAI::assessThreats()
 						worst = str;
 						std::ostringstream o;
 						o << "  THREAT (early): a hero seen " << ago << " day(s) ago " << d
-						  << " tiles from " << town->getNameTranslated() << " can be there in "
+						  << " tiles from " << vcmi180::nameOf(town) << " can be there in "
 						  << foeDays << " day(s), our field hero needs " << fieldDays
 						  << ", strength " << uint64_t(str) << " against " << uint64_t(holds);
 						decisionLog_->line(o.str());
@@ -8030,11 +8030,11 @@ bool OmniAI::defendThreatenedTown(const CGHeroInstance * hero, CPathsInfo * path
 				}
 				if(double(foe->getArmyStrength()) >= 1.4 * everything)
 				{
-					decisionLog_->line("   ABANDON " + town->getNameTranslated() + ": "
-						+ foe->getNameTranslated() + " (" + std::to_string(uint64_t(foe->getArmyStrength()))
+					decisionLog_->line("   ABANDON " + vcmi180::nameOf(town) + ": "
+						+ vcmi180::nameOf(foe) + " (" + std::to_string(uint64_t(foe->getArmyStrength()))
 						+ ") against everything we can put in it today ("
 						+ std::to_string(uint64_t(everything)) + (fieldComes ? ", field hero included" : "")
-						+ "); " + hero->getNameTranslated() + " takes the garrison out");
+						+ "); " + vcmi180::nameOf(hero) + " takes the garrison out");
 					if(evacuateTown(hero, foe->visitablePos(), paths))
 						return true;
 				}
@@ -8085,13 +8085,13 @@ bool OmniAI::defendThreatenedTown(const CGHeroInstance * hero, CPathsInfo * path
 					diag << " [ratio " << std::setprecision(3) << v.ratio
 					     << ", ours " << uint64_t(hero->getArmyStrength())
 					     << "+" << uint64_t(town->getArmyStrength())
-					     << (town->getGarrisonHero() ? " gh " + town->getGarrisonHero()->getNameTranslated() : std::string())
-					     << (town->getVisitingHero() ? " vh " + town->getVisitingHero()->getNameTranslated() : std::string())
+					     << (town->getGarrisonHero() ? " gh " + vcmi180::nameOf(town->getGarrisonHero()) : std::string())
+					     << (town->getVisitingHero() ? " vh " + vcmi180::nameOf(town->getVisitingHero()) : std::string())
 					     << ", theirs " << uint64_t(foe->getArmyStrength())
 					     << ", fort " << int(town->fortLevel()) << "]";
-					decisionLog_->line("   LAST TOWN routed: " + foe->getNameTranslated()
+					decisionLog_->line("   LAST TOWN routed: " + vcmi180::nameOf(foe)
 						+ " keeps " + std::to_string(int(v.margin * 100))
-						+ "% against walls, garrison and " + hero->getNameTranslated()
+						+ "% against walls, garrison and " + vcmi180::nameOf(hero)
 						+ "; leaving with the army" + diag.str());
 					if(evacuateTown(hero, foe->visitablePos(), paths))
 						return true;
@@ -8104,7 +8104,7 @@ bool OmniAI::defendThreatenedTown(const CGHeroInstance * hero, CPathsInfo * path
 			if(hero->id.getNum() == fieldHeroId_ && foe
 				&& defenseHolds(nullptr, town, foe, hero))
 			{
-				decisionLog_->detail(town->getNameTranslated()
+				decisionLog_->detail(vcmi180::nameOf(town)
 					+ " holds without the field hero; letting it press");
 				return false;
 			}
@@ -8117,13 +8117,13 @@ bool OmniAI::defendThreatenedTown(const CGHeroInstance * hero, CPathsInfo * path
 			const CGHeroInstance * foe = strongestThreatNear(town);
 			if(foe && defenseHolds(nullptr, town, foe))
 			{
-				decisionLog_->detail(town->getNameTranslated()
+				decisionLog_->detail(vcmi180::nameOf(town)
 					+ " repels the threat with its own garrison; no defender needed");
 				continue;
 			}
 			if(!lastTown && ours < bar)
 			{
-				decisionLog_->detail(town->getNameTranslated()
+				decisionLog_->detail(vcmi180::nameOf(town)
 					+ " is threatened by more than we can beat, and it is not our"
 					  " last town; staying out of its way");
 				continue;
@@ -8184,7 +8184,7 @@ bool OmniAI::defendThreatenedTown(const CGHeroInstance * hero, CPathsInfo * path
 				{
 					decisionLog_->line(std::string(
 						int(steps.size()) <= hero->movementPointsRemaining()
-							? "   SWAT " : "   HUNT ") + foe->getNameTranslated()
+							? "   SWAT " : "   HUNT ") + vcmi180::nameOf(foe)
 						+ " loitering at " + foe->visitablePos().toString()
 						+ ", ours " + std::to_string(uint64_t(hero->getArmyStrength()))
 						+ " vs " + std::to_string(uint64_t(foe->getArmyStrength())));
@@ -8192,7 +8192,7 @@ bool OmniAI::defendThreatenedTown(const CGHeroInstance * hero, CPathsInfo * path
 					return walk(hero, steps, true);
 				}
 			}
-			decisionLog_->line("   HOLD " + town->getNameTranslated()
+			decisionLog_->line("   HOLD " + vcmi180::nameOf(town)
 				+ ", an enemy hero is close");
 			return true;
 		}
@@ -8218,7 +8218,7 @@ bool OmniAI::defendThreatenedTown(const CGHeroInstance * hero, CPathsInfo * path
 		// one twenty tiles away would leave the town open for the walk.
 		if(ours < bar && betterDefenderAvailable(hero, town))
 		{
-			decisionLog_->detail(town->getNameTranslated()
+			decisionLog_->detail(vcmi180::nameOf(town)
 				+ " is more than I can hold and a stronger defender can reach"
 				  " it; staying out of the way");
 			continue;
@@ -8245,7 +8245,7 @@ bool OmniAI::defendThreatenedTown(const CGHeroInstance * hero, CPathsInfo * path
 		// finds it (K_duel r01 day 19, every round). Leave it to the escape.
 		if(safePrefix(hero, steps) == 0)
 		{
-			decisionLog_->detail("route to " + town->getNameTranslated()
+			decisionLog_->detail("route to " + vcmi180::nameOf(town)
 				+ " is fenced at the first step; not a defence");
 			continue;
 		}
@@ -8272,7 +8272,7 @@ bool OmniAI::defendThreatenedTown(const CGHeroInstance * hero, CPathsInfo * path
 	}
 
 	std::ostringstream o;
-	o << "   DEFEND " << best->getNameTranslated() << " at "
+	o << "   DEFEND " << vcmi180::nameOf(best) << " at "
 	  << best->visitablePos().toString() << ", " << bestSteps.size() << " steps";
 	decisionLog_->line(o.str());
 	targetedThisTurn_.insert(best->id.getNum());
@@ -8450,7 +8450,7 @@ void OmniAI::moveBestHero(const CGHeroInstance * hero)
 			// chain, best first, as the look did; otherwise the chain runs first and
 			// the positive bids follow, best first. A declining behaviour passes on.
 			constexpr double S4_PREEMPT = 1500.0;
-			const int today = cb->getDate(Date::DAY);
+			const int today = cb->getCalendar().getCurrentDay();
 			const bool firstLook = today != reservedLookDay_;
 			if(firstLook)
 				reservedLookDay_ = today;
@@ -8686,7 +8686,7 @@ double s4Days(const CGPath & route, const CGHeroInstance * hero)
 	if(route.nodes.empty() || !hero)
 		return 1000.0;
 	const CGPathNode & end = route.nodes.front();
-	const double maxMp = double(std::max(1, hero->movementPointsLimit(true)));
+	const double maxMp = double(std::max(1, vcmi180::movementLimit(hero, true)));
 	return double(end.turns) + std::clamp(1.0 - double(end.moveRemains) / maxMp, 0.0, 1.0);
 }
 }
@@ -8762,7 +8762,7 @@ double OmniAI::bidGrind(const CGHeroInstance * hero, CPathsInfo * paths)
 		const WorldObj & w = kv.second;
 		if(w.kind != WorldObj::Kind::Guard)
 			continue;
-		const auto * g = dynamic_cast<const CArmedInstance *>(cb->getObj(ObjectInstanceID(w.objId), false));
+		const auto * g = dynamic_cast<const CArmedInstance *>(cb->tryGetObj(ObjectInstanceID(w.objId)));
 		if(!g || (g->tempOwner.isValidPlayer() && g->tempOwner == playerID))
 			continue;
 		if(!expectedToWin(hero, g, bar))
@@ -8810,7 +8810,7 @@ bool OmniAI::scoringPassMove(const CGHeroInstance * hero, double minScoreToTake)
 						continue; // stale: object died after snapshot
 					const int64_t objId = registry_->resolve(h);
 					const CGObjectInstance * obj = objId >= 0
-						? cb->getObj(ObjectInstanceID(int32_t(objId)), false)
+						? cb->tryGetObj(ObjectInstanceID(int32_t(objId)))
 						: nullptr;
 					if(!obj || !obj->isVisitable())
 						continue;
@@ -8957,12 +8957,12 @@ bool OmniAI::scoringPassMove(const CGHeroInstance * hero, double minScoreToTake)
 	{
 		auto s2Shared = pathCache_ ? pathCache_->getPathsInfo(hero) : nullptr;
 		auto * s2Paths = s2Shared ? const_cast<CPathsInfo *>(s2Shared.get()) : nullptr;
-		const double maxMp = double(std::max(1, hero->movementPointsLimit(true)));
+		const double maxMp = double(std::max(1, vcmi180::movementLimit(hero, true)));
 		for(const auto & r : results)
 		{
 			const int64_t oid = registry_->resolve(r.h);
 			const CGObjectInstance * obj = oid >= 0
-				? cb->getObj(ObjectInstanceID(int32_t(oid)), false) : nullptr;
+				? cb->tryGetObj(ObjectInstanceID(int32_t(oid))) : nullptr;
 			if(!obj)
 				continue;
 			double worth = 0.0;
@@ -9030,7 +9030,7 @@ bool OmniAI::scoringPassMove(const CGHeroInstance * hero, double minScoreToTake)
 	if(!s4Peek_)   // S4: a peek does not print the candidate list
 	{
 		std::ostringstream o;
-		o << "  " << hero->getNameTranslated() << " at " << hero->visitablePos().toString()
+		o << "  " << vcmi180::nameOf(hero) << " at " << hero->visitablePos().toString()
 		  << ", " << hero->movementPointsRemaining() << " movement, "
 		  << ranked.size() << " candidates scored";
 		decisionLog_->line(o.str());
@@ -9039,10 +9039,10 @@ bool OmniAI::scoringPassMove(const CGHeroInstance * hero, double minScoreToTake)
 		{
 			const int64_t oid = registry_->resolve(ranked[i].h);
 			const CGObjectInstance * cand = oid >= 0
-				? cb->getObj(ObjectInstanceID(int32_t(oid)), false) : nullptr;
+				? cb->tryGetObj(ObjectInstanceID(int32_t(oid))) : nullptr;
 			std::ostringstream d;
 			d << (i ? "        " : "   best ")
-			  << (cand ? cand->getObjectName() : "?") << " at "
+			  << (cand ? vcmi180::textOf(cand->getObjectName()) : "?") << " at "
 			  << (cand ? cand->visitablePos().toString() : "?")
 			  << "  score " << ranked[i].score;
 			decisionLog_->line(d.str());
@@ -9065,7 +9065,7 @@ bool OmniAI::scoringPassMove(const CGHeroInstance * hero, double minScoreToTake)
 	{
 		const int64_t oid = registry_->resolve(s.h);
 		const CGObjectInstance * o = oid >= 0
-			? cb->getObj(ObjectInstanceID(int32_t(oid)), false) : nullptr;
+			? cb->tryGetObj(ObjectInstanceID(int32_t(oid))) : nullptr;
 		if(!o)
 			continue;
 		const CGPathNode * n = const_cast<CPathsInfo *>(paths.get())
@@ -9101,7 +9101,7 @@ bool OmniAI::scoringPassMove(const CGHeroInstance * hero, double minScoreToTake)
 
 		const int64_t objId = registry_->resolve(s.h);
 		const CGObjectInstance * obj = objId >= 0
-			? cb->getObj(ObjectInstanceID(int32_t(objId)), false)
+			? cb->tryGetObj(ObjectInstanceID(int32_t(objId)))
 			: nullptr;
 		if(!obj)
 			continue;
@@ -9142,7 +9142,7 @@ bool OmniAI::scoringPassMove(const CGHeroInstance * hero, double minScoreToTake)
 				const CGPathNode * n = const_cast<CPathsInfo *>(paths.get())
 					->getNode(obj->visitablePos(), EPathfindingLayer::LAND);
 				std::ostringstream o;
-				o << "skip " << obj->getObjectName() << " at "
+				o << "skip " << vcmi180::textOf(obj->getObjectName()) << " at "
 				  << obj->visitablePos().toString() << ": no route ("
 				  << (n ? (n->reachable() ? "tile reachable" : "tile NOT reachable")
 				        : "no node")
@@ -9157,7 +9157,7 @@ bool OmniAI::scoringPassMove(const CGHeroInstance * hero, double minScoreToTake)
 		if(path.nodes.size() <= 1)
 		{
 			if(attempts <= 3)
-				decisionLog_->detail(std::string("skip ") + obj->getObjectName()
+				decisionLog_->detail(std::string("skip ") + vcmi180::textOf(obj->getObjectName())
 					+ ": already standing on it");
 			continue;
 		}
@@ -9188,11 +9188,11 @@ bool OmniAI::scoringPassMove(const CGHeroInstance * hero, double minScoreToTake)
 			}
 			if(!transitGuard)
 			{
-				const TerrainTile * tt = cb->getTile(it->coord, false);
+				const TerrainTile * tt = cb->tryGetTile(it->coord);
 				if(tt)
 					for(const auto & oid : tt->visitableObjects)
 					{
-						const CGObjectInstance * obj2 = cb->getObj(oid, false);
+						const CGObjectInstance * obj2 = cb->tryGetObj(oid);
 						const auto * armed = obj2
 							? dynamic_cast<const CArmedInstance *>(obj2) : nullptr;
 						if(!armed)
@@ -9211,14 +9211,14 @@ bool OmniAI::scoringPassMove(const CGHeroInstance * hero, double minScoreToTake)
 		if(deferredRoute)
 		{
 			if(attempts <= 3)
-				decisionLog_->detail(std::string("skip ") + obj->getObjectName()
+				decisionLog_->detail(std::string("skip ") + vcmi180::textOf(obj->getObjectName())
 					+ ": route crosses a deferred fight");
 			continue;
 		}
 		if(transitGuard && !expectedToWin(hero, transitGuard, commitMargin(hero)))
 		{
 			if(attempts <= 3)
-				decisionLog_->detail(std::string("skip ") + obj->getObjectName()
+				decisionLog_->detail(std::string("skip ") + vcmi180::textOf(obj->getObjectName())
 					+ ": route crosses a guard of "
 					+ std::to_string(uint64_t(transitGuard->getArmyStrength()))
 					+ " we cannot cleanly beat");
@@ -9230,7 +9230,7 @@ bool OmniAI::scoringPassMove(const CGHeroInstance * hero, double minScoreToTake)
 		if(!steps.empty() && !leashAllows(hero, endTile))
 		{
 			if(attempts <= 3)
-				decisionLog_->detail(std::string("skip ") + obj->getObjectName()
+				decisionLog_->detail(std::string("skip ") + vcmi180::textOf(obj->getObjectName())
 					+ ": ends outside the leash");
 			continue;
 		}
@@ -9259,7 +9259,7 @@ bool OmniAI::scoringPassMove(const CGHeroInstance * hero, double minScoreToTake)
 			break;
 		}
 		if(attempts <= 3)
-			decisionLog_->detail(std::string("skip ") + obj->getObjectName()
+			decisionLog_->detail(std::string("skip ") + vcmi180::textOf(obj->getObjectName())
 				+ ": route exists but no step is reachable this turn ("
 				+ std::to_string(path.nodes.size()) + " nodes)");
 	}
@@ -9368,7 +9368,7 @@ bool OmniAI::scoringPassMove(const CGHeroInstance * hero, double minScoreToTake)
 		// only takes the day for a fresh target that clears the bar.
 		if(minScoreToTake > 0.0)
 			return false;
-		decisionLog_->detail(std::string("been to ") + bestObj->getObjectName()
+		decisionLog_->detail(std::string("been to ") + vcmi180::textOf(bestObj->getObjectName())
 			+ " already; looking for new ground or a way out first");
 		if(exploreFrontier(hero, const_cast<CPathsInfo *>(paths.get())))
 			return true;
@@ -9378,7 +9378,7 @@ bool OmniAI::scoringPassMove(const CGHeroInstance * hero, double minScoreToTake)
 
 	std::ostringstream mo;
 	mo << "   MOVE" << (minScoreToTake > 0.0 ? " (reserved)" : "")
-	   << " toward " << bestObj->getObjectName() << " at "
+	   << " toward " << vcmi180::textOf(bestObj->getObjectName()) << " at "
 	   << bestObj->visitablePos().toString() << ", " << bestSteps.size()
 	   << " steps, score " << bestScore;
 	decisionLog_->line(mo.str());
@@ -9433,7 +9433,7 @@ uint64_t OmniAI::townBusinessValue(const CGTownInstance * town,
 		const auto * cre = creID.toCreature();
 		if(!cre || !hero->getSlotFor(creID).validSlot())
 			continue;
-		const int cost = int(cb->getResourceAmount() / cre->getFullRecruitCost());
+		const int cost = cb->getResourceAmount().affordableCount(cre->getFullRecruitCost());
 		const int affordable = std::min<int>(int(level.first), cost);
 		if(affordable > 0)
 			value += uint64_t(affordable) * uint64_t(std::max(0, cre->getAIValue()));
@@ -9522,8 +9522,8 @@ bool OmniAI::runHomeErrand(const CGHeroInstance * hero, CPathsInfo * paths)
 			if(doorman != hero)
 			{
 				decisionLog_->detail("home errand skips "
-					+ town->getNameTranslated() + ": "
-					+ doorman->getNameTranslated() + " is in the doorway");
+					+ vcmi180::nameOf(town) + ": "
+					+ vcmi180::nameOf(doorman) + " is in the doorway");
 				continue;
 			}
 		}
@@ -9545,7 +9545,7 @@ bool OmniAI::runHomeErrand(const CGHeroInstance * hero, CPathsInfo * paths)
 		{
 			decisionLog_->detail("home errand declined: richest pool worth "
 				+ std::to_string(topValue) + " against our " + std::to_string(ours)
-				+ " at " + topTown->getNameTranslated() + " "
+				+ " at " + vcmi180::nameOf(topTown) + " "
 				+ topTown->visitablePos().toString()
 				+ (topHadPath ? "" : ", and no path reaches it"));
 			if(!topHadPath)
@@ -9561,10 +9561,10 @@ bool OmniAI::runHomeErrand(const CGHeroInstance * hero, CPathsInfo * paths)
 				const int32_t tid = topTown->id.getNum();
 				const auto cool = resupplyCooldown_.find(tid);
 				if(cool != resupplyCooldown_.end()
-					&& cb->getDate(Date::DAY) < cool->second)
+					&& cb->getCalendar().getCurrentDay() < cool->second)
 				{
 					decisionLog_->detail("resupply march not re-armed for "
-						+ topTown->getNameTranslated() + ": cooling off until day "
+						+ vcmi180::nameOf(topTown) + ": cooling off until day "
 						+ std::to_string(cool->second));
 					return false;
 				}
@@ -9577,7 +9577,7 @@ bool OmniAI::runHomeErrand(const CGHeroInstance * hero, CPathsInfo * paths)
 	}
 
 	std::ostringstream o;
-	o << "   HOME to " << best->getNameTranslated() << " at "
+	o << "   HOME to " << vcmi180::nameOf(best) << " at "
 	  << best->visitablePos().toString() << ", worth " << bestValue
 	  << " against our " << ours << ", " << bestSteps.size() << " steps";
 	decisionLog_->line(o.str());
@@ -9653,7 +9653,7 @@ bool OmniAI::dwellingOffersRecruits(const CGDwelling * dwelling, const CArmedIns
 		// made the town look open every single morning.
 		if(!dst->getSlotFor(creID).validSlot())
 			continue;
-		if(int(cb->getResourceAmount() / cre->getFullRecruitCost()) > 0)
+		if(cb->getResourceAmount().affordableCount(cre->getFullRecruitCost()) > 0)
 			return true;
 	}
 	return false;
@@ -9699,12 +9699,12 @@ const CArmedInstance * OmniAI::strongestHostileAt(const int3 & tile,
 			const int3 q(tile.x + dx, tile.y + dy, tile.z);
 			if(!cb->isInTheMap(q))
 				continue;
-			const TerrainTile * t = cb->getTile(q, false);
+			const TerrainTile * t = cb->tryGetTile(q);
 			if(!t)
 				continue;
 			for(const auto & oid : t->visitableObjects)
 			{
-				const CGObjectInstance * obj = cb->getObj(oid, false);
+				const CGObjectInstance * obj = cb->tryGetObj(oid);
 				const auto * armed = obj
 					? dynamic_cast<const CArmedInstance *>(obj) : nullptr;
 				if(!armed)
@@ -9766,13 +9766,13 @@ const CArmedInstance * OmniAI::strongestHostileOnStep(const int3 & tile,
 			const int3 q(tile.x + dx, tile.y + dy, tile.z);
 			if(!cb->isInTheMap(q))
 				continue;
-			const TerrainTile * t = cb->getTile(q, false);
+			const TerrainTile * t = cb->tryGetTile(q);
 			if(!t)
 				continue;
 			const bool onTile = dx == 0 && dy == 0;
 			for(const auto & oid : t->visitableObjects)
 			{
-				const CGObjectInstance * obj = cb->getObj(oid, false);
+				const CGObjectInstance * obj = cb->tryGetObj(oid);
 				const auto * armed = obj
 					? dynamic_cast<const CArmedInstance *>(obj) : nullptr;
 				if(!armed)
@@ -9823,8 +9823,8 @@ omniai::CombatVerdict OmniAI::combatVerdict(const CGHeroInstance * hero,
 	// already make it the pessimistic one there.
 	if(hero && target)
 	{
-		const double ours = double(hero->getTotalStrength());
-		const double theirs = defHero ? double(defHero->getTotalStrength())
+		const double ours = double(vcmi180::totalStrength(hero));
+		const double theirs = defHero ? double(vcmi180::totalStrength(defHero))
 			: double(target->getArmyStrength());
 		if(ours > 0 && theirs > 0)
 		{
@@ -9917,7 +9917,7 @@ double OmniAI::commitMargin(const CGHeroInstance * hero, double base) const
 	// town fell to it within two days at even odds. Strengths projected as
 	// assessPosture does; reach is the sighting's own daily allowance.
 	{
-		const int today = cb->getDate(Date::DAY);
+		const int today = cb->getCalendar().getCurrentDay();
 		const double oursStr = double(hero->getArmyStrength());
 		for(const auto & kv : foeSeen_)
 		{
@@ -9942,7 +9942,7 @@ double OmniAI::commitMargin(const CGHeroInstance * hero, double base) const
 	// Saturday/Sunday is the last turn before the weekly growth lands in
 	// every town. A marginal voluntary fight taken today is often free
 	// after the wave, so wait for it rather than bleed for a pickup.
-	const int dow = cb->getDate(Date::DAY_OF_WEEK);
+	const int dow = cb->getCalendar().getDayOfWeek();
 	if(dow >= 6)
 		margin = std::min(0.95, margin + 0.10);
 
@@ -10058,8 +10058,8 @@ bool OmniAI::castTownPortalTo(const CGHeroInstance * hero,
 	if(hero->mana < hero->getSpellCost(spell))
 		return false;
 	cb->castSpell(hero, SpellID(SpellID::TOWN_PORTAL), town->visitablePos());
-	decisionLog_->line("   TOWN PORTAL " + std::string(hero->getNameTranslated())
-		+ " -> " + town->getNameTranslated());
+	decisionLog_->line("   TOWN PORTAL " + std::string(vcmi180::nameOf(hero))
+		+ " -> " + vcmi180::nameOf(town));
 	return true;
 }
 
@@ -10171,7 +10171,7 @@ bool OmniAI::evacuateTown(const CGHeroInstance * hero,
 		std::vector<int3> steps = stepsToward(paths, hero, safeTown->visitablePos());
 		if(!steps.empty())
 		{
-			decisionLog_->line("   EVACUATE to " + safeTown->getNameTranslated()
+			decisionLog_->line("   EVACUATE to " + vcmi180::nameOf(safeTown)
 				+ " - cannot hold here, taking the army");
 			return walk(hero, steps, false, true);
 		}
@@ -10278,7 +10278,7 @@ double OmniAI::fightValue(const CGObjectInstance * obj, const CGHeroInstance * h
 	// opposite of what it was written for.
 	if(double(guard) >= ours * omniai::LearningStore::instance().dangerThreshold())
 	{
-		decisionLog_->detail(std::string("skip ") + obj->getObjectName()
+		decisionLog_->detail(std::string("skip ") + vcmi180::textOf(obj->getObjectName())
 			+ ": guarded by " + std::to_string(guard)
 			+ " against our " + std::to_string(uint64_t(ours)));
 		return -1e7;
@@ -10356,12 +10356,12 @@ bool OmniAI::worthTheGuard(const int3 & tile, const CGHeroInstance * hero) const
 			const int3 q(tile.x + dx, tile.y + dy, tile.z);
 			if(!cb->isInTheMap(q))
 				continue;
-			const TerrainTile * t = cb->getTile(q, false);
+			const TerrainTile * t = cb->tryGetTile(q);
 			if(!t)
 				continue;
 			for(const auto & oid : t->visitableObjects)
 			{
-				const CGObjectInstance * obj = cb->getObj(oid, false);
+				const CGObjectInstance * obj = cb->tryGetObj(oid);
 				const auto * armed = obj
 					? dynamic_cast<const CArmedInstance *>(obj) : nullptr;
 				if(!armed)
@@ -10551,12 +10551,12 @@ bool OmniAI::exploreFrontier(const CGHeroInstance * hero, CPathsInfo * paths)
 				if(n->accessible != EPathAccessibility::VISITABLE &&
 					n->accessible != EPathAccessibility::BLOCKVIS)
 					continue;
-				const TerrainTile * tile = cb->getTile(p, false);
+				const TerrainTile * tile = cb->tryGetTile(p);
 				if(!tile)
 					continue;
 				for(const auto & oid : tile->visitableObjects)
 				{
-					const CGObjectInstance * obj = cb->getObj(oid, false);
+					const CGObjectInstance * obj = cb->tryGetObj(oid);
 					const auto * armed = obj
 						? dynamic_cast<const CArmedInstance *>(obj) : nullptr;
 					if(!armed)
@@ -10708,7 +10708,7 @@ void OmniAI::tileRevealed(const FowTilesType &pos)
 		pathCache_->invalidatePaths();
 	std::lock_guard lock(seenMutex_);
 	for(const int3 & p : pos)
-		for(const CGObjectInstance * obj : cb->getVisitableObjs(p, false))
+		for(const CGObjectInstance * obj : vcmi180::visitableObjects(*cb, p))
 			if(obj)
 				seenObjs_.insert(obj->id.getNum());
 }
@@ -10812,7 +10812,7 @@ void OmniAI::heroVisit(const CGHeroInstance * visitor, const CGObjectInstance * 
 		std::lock_guard lock(visitedMutex_);
 		visitedObjs_.insert(visitedObj->id.getNum());
 		objectVisitWeek_[visitedObj->id.getNum()] =
-			cb ? cb->getDate(Date::DAY) / 7 : 0;
+			cb ? cb->getCalendar().getCurrentDay() / 7 : 0;
 	}
 
 	auto & learn = omniai::LearningStore::instance();
@@ -10883,7 +10883,7 @@ void OmniAI::battleStart(const BattleID & battleID, const CCreatureSet * army1,
 			// checked against.
 			const CGTownInstance * attackedTown = nullptr;
 			if(ours && hero1 == ours)
-				for(const CGObjectInstance * o : cb->getVisitableObjs(tile, false))
+				for(const CGObjectInstance * o : vcmi180::visitableObjects(*cb, tile))
 					if(const auto * t = dynamic_cast<const CGTownInstance *>(o))
 						if(t->tempOwner != playerID)
 							attackedTown = t;
@@ -10901,7 +10901,7 @@ void OmniAI::battleStart(const BattleID & battleID, const CCreatureSet * army1,
 					// lost fight can be traced: twice now (m009 at 4.32, C_duel r01
 					// at 0.66) the evaluator returned exp 1.00, which only its
 					// empty-defender branch produces.
-					priced = std::string(foeObj->getObjectName()) + ":"
+					priced = std::string(vcmi180::textOf(foeObj->getObjectName())) + ":"
 						+ std::to_string(foeObj->stacksCount()) + "st";
 				}
 				else
@@ -10920,10 +10920,10 @@ void OmniAI::battleStart(const BattleID & battleID, const CCreatureSet * army1,
 				}
 			PendingBattle pb{ mine / theirs, side,
 				hero1 && hero1->tempOwner == playerID, margin };
-			pb.who = ours ? ours->getNameTranslated() + "/" + roleOf(ours)
+			pb.who = ours ? vcmi180::nameOf(ours) + "/" + roleOf(ours)
 				: std::string("garrison");
 			if(foeHero)
-				pb.who += " vs " + foeHero->getNameTranslated();
+				pb.who += " vs " + vcmi180::nameOf(foeHero);
 			pb.who += " [priced " + priced + "; fought " + foeList.str() + "]";
 			if(attackedTown)
 			{
@@ -10985,7 +10985,7 @@ void OmniAI::battleStart(const BattleID & battleID, const CCreatureSet * army1,
 	CAdventureAI::battleStart(battleID, army1, army2, tile, hero1, hero2, side, replayAllowed);
 }
 
-void OmniAI::battleEnd(const BattleID & battleID, const BattleResult * br, QueryID queryID)
+void OmniAI::battleEnd(const BattleID & battleID, const BattleResult * br, QuestionID queryID)
 {
 	if(battlesOpen_.load() > 0)
 		battlesOpen_.fetch_sub(1);
@@ -11067,7 +11067,7 @@ void OmniAI::battleEnd(const BattleID & battleID, const BattleResult * br, Query
 }
 
 void OmniAI::heroGotLevel(const CGHeroInstance *hero, PrimarySkill pskill,
-	std::vector<SecondarySkill> &skills, QueryID queryID)
+	const std::vector<SecondarySkill> &skills, bool, QuestionID queryID)
 {
 	openQueries_.fetch_add(1);
 	// The engine's own offer logic (GameRandomizer::rollSecondarySkillForLevelup)
@@ -11092,7 +11092,7 @@ void OmniAI::heroGotLevel(const CGHeroInstance *hero, PrimarySkill pskill,
 		if(!known.empty())
 			pick = known[CRandomGenerator::getDefault().nextInt((int)known.size() - 1)];
 	}
-	const std::string name = hero ? hero->getNameTranslated() : "hero";
+	const std::string name = hero ? vcmi180::nameOf(hero) : "hero";
 	// Name the skills (October 15th, logging only).
 	std::string offered, taken = "-";
 	for(int i = 0; i < int(skills.size()); ++i)
@@ -11112,7 +11112,7 @@ void OmniAI::heroGotLevel(const CGHeroInstance *hero, PrimarySkill pskill,
 }
 
 void OmniAI::commanderGotLevel(const CCommanderInstance * commander,
-	std::vector<ui32> skills, QueryID queryID)
+	std::vector<ui32> skills, bool, QuestionID queryID)
 {
 	openQueries_.fetch_add(1);
 	const int pick = skills.empty()
@@ -11122,7 +11122,7 @@ void OmniAI::commanderGotLevel(const CCommanderInstance * commander,
 }
 
 void OmniAI::showBlockingDialog(const std::string &text, const std::vector<Component> &components,
-	QueryID askID, const int soundID, bool selection, bool cancel, bool safeToAutoaccept)
+	QuestionID askID, const int soundID, bool selection, bool cancel, bool safeToAutoaccept)
 {
 	openQueries_.fetch_add(1);
 	// Nullkiller semantics: selection dialogs answer the LAST component
@@ -11193,7 +11193,7 @@ void OmniAI::showBlockingDialog(const std::string &text, const std::vector<Compo
 				// Nullkiller's does: its level multiplies every stack it commands.
 				if(fighter && (engineV2_ || gold >= need + GameConstants::HERO_GOLD_COST))
 					answer = expIdx + 1;
-				decisionLog_->line(std::string("  CHEST ") + v->getNameTranslated() + " takes "
+				decisionLog_->line(std::string("  CHEST ") + vcmi180::nameOf(v) + " takes "
 					+ (answer == expIdx + 1 ? "experience" : "gold") + " (gold "
 					+ std::to_string(gold) + " against " + std::to_string(need) + " needed)");
 			}
@@ -11207,7 +11207,7 @@ void OmniAI::showBlockingDialog(const std::string &text, const std::vector<Compo
 }
 
 void OmniAI::showTeleportDialog(const CGHeroInstance * hero, TeleportChannelID channel,
-	TTeleportExitsList exits, bool impassable, QueryID askID)
+	TTeleportExitsList exits, bool impassable, QuestionID askID)
 {
 	openQueries_.fetch_add(1);
 	// No "decline" answer exists: an index picks exits[index], any invalid
@@ -11241,13 +11241,13 @@ void OmniAI::showTeleportDialog(const CGHeroInstance * hero, TeleportChannelID c
 }
 
 void OmniAI::showGarrisonDialog(const CArmedInstance * up, const CGHeroInstance * down,
-	bool removableUnits, QueryID queryID, const MetaString & customTitle)
+	QuestionID queryID, const MetaString & customTitle)
 {
 	openQueries_.fetch_add(1);
 	executeAsync("garrisonDialog", [this, queryID]{ answerQuery(queryID, 0); });
 }
 
-void OmniAI::showMapObjectSelectDialog(QueryID askID, const Component & icon,
+void OmniAI::showMapObjectSelectDialog(QuestionID askID, const Component & icon,
 	const MetaString & title, const MetaString & description,
 	const std::vector<ObjectInstanceID> & objects)
 {
@@ -11645,7 +11645,7 @@ double OmniAI::buildScore(const CGTownInstance * town, const BuildingID & target
 	TResources produce = b->produce;
 	if(b->upgrade != BuildingID::NONE && town->hasBuilt(b->upgrade) && t->buildings.count(b->upgrade))
 		produce -= t->buildings.at(b->upgrade)->produce;
-	produce.positive();
+	produce = vcmi180::positive(produce);
 	gold = 7.0 * double(produce.marketValue()) / 2.0;
 	if(gold > 0.0)
 		strategic += gold * pressure / 3500.0 / prereq;
@@ -11750,14 +11750,14 @@ void OmniAI::upgradeArmy(const CArmedInstance * army, double beatRate)
 			upgradeLock.lock();
 	}
 	const ObjectInstanceID armyId = army->id;
-	army = dynamic_cast<const CArmedInstance *>(cb->getObj(armyId, false));
+	army = dynamic_cast<const CArmedInstance *>(cb->tryGetObj(armyId));
 	if(!army)
 		return;
 	// sw_NR revision 3 (the Reviewer's 17:09 point 1): an upgrade changes slots, so it holds the army lock (after the upgrade lock).
 	std::unique_lock<std::recursive_mutex> armyLock(armyMutex_, std::defer_lock);
 	if(sw("NR") && lockArmy(armyLock))
 	{
-		army = dynamic_cast<const CArmedInstance *>(cb->getObj(armyId, false));
+		army = dynamic_cast<const CArmedInstance *>(cb->tryGetObj(armyId));
 		if(!army || army->tempOwner != playerID)
 			return;
 	}
@@ -12085,7 +12085,7 @@ void OmniAI::buildInTown(const CGTownInstance * town)
 	}
 
 	{
-		const int week = cb->getDate(Date::DAY) / 7;
+		const int week = cb->getCalendar().getCurrentDay() / 7;
 		auto seen = buildScanWeek_.find(townKey);
 		if(!scan.empty() && (seen == buildScanWeek_.end() || seen->second != week))
 		{
@@ -12093,7 +12093,7 @@ void OmniAI::buildInTown(const CGTownInstance * town)
 			std::sort(scan.begin(), scan.end(), [](const ScanRow & a, const ScanRow & b)
 				{ return a.roi > b.roi; });
 			std::ostringstream o;
-			o << "   BUILDSCAN " << town->getNameTranslated() << " (soldiers "
+			o << "   BUILDSCAN " << vcmi180::nameOf(town) << " (soldiers "
 			  << std::fixed << std::setprecision(2) << armyRate << " per gold):";
 			for(const auto & r : scan)
 				o << " " << r.id.getNum() << "=x" << std::setprecision(1) << r.roi
@@ -12104,7 +12104,7 @@ void OmniAI::buildInTown(const CGTownInstance * town)
 	if(best.next != BuildingID::NONE && best.nextAllowed)
 	{
 		std::ostringstream o;
-		o << "  BUILD " << town->getNameTranslated() << ": building "
+		o << "  BUILD " << vcmi180::nameOf(town) << ": building "
 		  << best.next.getNum();
 		if(best.next != best.target)
 			o << " toward " << best.target.getNum();
@@ -12138,7 +12138,7 @@ void OmniAI::buildInTown(const CGTownInstance * town)
 	// Nothing in the whole list was allowed. Worth saying, because a town
 	// that quietly stops growing looks identical to one that is finished.
 	std::ostringstream o;
-	o << "no building possible in " << town->getNameTranslated()
+	o << "no building possible in " << vcmi180::nameOf(town)
 	  << " (last refusal code " << lastBlocked
 	  << ", gold " << cb->getResourceAmount(EGameResID::GOLD)
 	  << " wood " << cb->getResourceAmount(EGameResID::WOOD)
@@ -12150,7 +12150,7 @@ void OmniAI::buildInTown(const CGTownInstance * town)
 	// first stalled day of each week, because a stalled town would otherwise
 	// print this every day, and a fixed day-of-week gate misses a town that
 	// stalls on day 4 and is building again by day 8.
-	const int stallWeek = cb->getDate(Date::DAY) / 7;
+	const int stallWeek = cb->getCalendar().getCurrentDay() / 7;
 	if(stallWeek != lastStallReportWeek_)
 	{
 		int listed = 0;
@@ -12243,8 +12243,8 @@ void OmniAI::recruitFromDwelling(const CGDwelling * dwelling, const CArmedInstan
 		const ObjectInstanceID dwellingId = dwelling->id, dstId = dst->id;
 		if(lockArmy(armyLock))
 		{
-			dwelling = dynamic_cast<const CGDwelling *>(cb->getObj(dwellingId, false));
-			dst = dynamic_cast<const CArmedInstance *>(cb->getObj(dstId, false));
+			dwelling = dynamic_cast<const CGDwelling *>(cb->tryGetObj(dwellingId));
+			dst = dynamic_cast<const CArmedInstance *>(cb->tryGetObj(dstId));
 			const auto * town = dynamic_cast<const CGTownInstance *>(dwelling);
 			if(!dwelling || !dst || dst->tempOwner != playerID || (town && town->tempOwner != playerID)
 				|| (dwelling->tempOwner.isValidPlayer() && dwelling->tempOwner != playerID))
@@ -12254,7 +12254,7 @@ void OmniAI::recruitFromDwelling(const CGDwelling * dwelling, const CArmedInstan
 	if((sw("BY") || sw("BW")) && troopBuyHeld(dynamic_cast<const CGTownInstance *>(dwelling)))
 	{
 		decisionLog_->detail("recruitment held: gold pressure " + std::to_string(goldPressure()).substr(0, 4)
-			+ ", its City Hall still to come, buying nothing in " + dwelling->getObjectName());
+			+ ", its City Hall still to come, buying nothing in " + vcmi180::textOf(dwelling->getObjectName()));
 		return;
 	}
 
@@ -12322,7 +12322,7 @@ void OmniAI::recruitFromDwelling(const CGDwelling * dwelling, const CArmedInstan
 		if(reserve > 0)
 			spendable[EGameResID::GOLD] =
 				std::max(0, int(spendable[EGameResID::GOLD]) - reserve);
-		vstd::amin(count, int(spendable / creID.toCreature()->getFullRecruitCost()));
+		vstd::amin(count, spendable.affordableCount(creID.toCreature()->getFullRecruitCost()));
 		if(count > 0)
 		{
 			std::ostringstream o;
@@ -12338,7 +12338,7 @@ void OmniAI::recruitFromDwelling(const CGDwelling * dwelling, const CArmedInstan
 }
 
 void OmniAI::showRecruitmentDialog(const CGDwelling *dwelling, const CArmedInstance *dst,
-	int level, QueryID queryID)
+	int level, QuestionID queryID)
 {
 	openQueries_.fetch_add(1);
 	// Ids, not pointers: the work happens on another thread, by which time
@@ -12349,8 +12349,8 @@ void OmniAI::showRecruitmentDialog(const CGDwelling *dwelling, const CArmedInsta
 	{
 		workThenAnswer("recruitDialog", [&]
 		{
-			const auto * d = dynamic_cast<const CGDwelling *>(cb->getObj(dwellId, false));
-			const auto * t = dynamic_cast<const CArmedInstance *>(cb->getObj(dstId, false));
+			const auto * d = dynamic_cast<const CGDwelling *>(cb->tryGetObj(dwellId));
+			const auto * t = dynamic_cast<const CArmedInstance *>(cb->tryGetObj(dstId));
 			if(d && t)
 				recruitFromDwelling(d, t);
 		},
@@ -12369,7 +12369,7 @@ void OmniAI::heroVisitsTown(const CGHeroInstance *hero, const CGTownInstance *to
 	const ObjectInstanceID heroId = hero->id;
 	executeAsync("visitTown", [this, townId, heroId]
 	{
-		const auto * t = dynamic_cast<const CGTownInstance *>(cb->getObj(townId, false));
+		const auto * t = dynamic_cast<const CGTownInstance *>(cb->tryGetObj(townId));
 		const CGHeroInstance * h = cb->getHero(heroId);
 		if(!t || !h)
 			return;
@@ -12379,12 +12379,12 @@ void OmniAI::heroVisitsTown(const CGHeroInstance *hero, const CGTownInstance *to
 		// free and sending blind was costing us half our recruitment.
 		if(h != t->getVisitingHero() && h != t->getGarrisonHero())
 		{
-			decisionLog_->detail(t->getNameTranslated()
+			decisionLog_->detail(vcmi180::nameOf(t)
 				+ ": hero left before the shop opened, leaving the stock");
 			return;
 		}
 		decisionLog_->line(
-			"  visiting own town " + t->getNameTranslated() + ", buying what it offers");
+			"  visiting own town " + vcmi180::nameOf(t) + ", buying what it offers");
 		// The garrison pool is the reason the field hero walked here, and
 		// it may leave again this same day - waiting for tomorrow's
 		// recruitInAllTowns would leave the pool parked under a hero that
@@ -12410,7 +12410,7 @@ void OmniAI::collectGarrison(const CGTownInstance * town, const CGHeroInstance *
 		const ObjectInstanceID townId = town->id, heroId = hero->id;
 		if(lockArmy(armyLock))
 		{
-			town = dynamic_cast<const CGTownInstance *>(cb->getObj(townId, false));
+			town = dynamic_cast<const CGTownInstance *>(cb->tryGetObj(townId));
 			hero = cb->getHero(heroId);
 			if(!town || !hero || town->tempOwner != playerID || hero->tempOwner != playerID)
 				return;
@@ -12492,8 +12492,8 @@ void OmniAI::collectGarrison(const CGTownInstance * town, const CGHeroInstance *
 
 	if(moved)
 		decisionLog_->line("  collected " + std::to_string(moved)
-			+ " garrison stack(s) in " + town->getNameTranslated()
-			+ " into " + hero->getNameTranslated());
+			+ " garrison stack(s) in " + vcmi180::nameOf(town)
+			+ " into " + vcmi180::nameOf(hero));
 
 	// The holder is parked in the garrison slot to keep the doorway open,
 	// and swapping it there folds the town's garrison stacks onto it. So
@@ -12550,8 +12550,8 @@ void OmniAI::recruitInAllTowns()
 			// Anything sitting in the garrison belongs in the army of
 			// whoever is standing here, where it can walk.
 			collectGarrison(town, buyer);
-			decisionLog_->detail("buying what " + town->getNameTranslated()
-				+ " offers for " + buyer->getNameTranslated());
+			decisionLog_->detail("buying what " + vcmi180::nameOf(town)
+				+ " offers for " + vcmi180::nameOf(buyer));
 			if(engineV2_ && sw("BL"))
 				upgradeArmy(buyer, stockRate(town));
 			recruitFromDwelling(town, buyer);
@@ -12571,8 +12571,8 @@ void OmniAI::recruitInAllTowns()
 			// where it sits, so the strongest holder depositing is the
 			// intended outcome rather than the mistake the guard in
 			// holdTheFort was written against.
-			decisionLog_->detail("buying what " + town->getNameTranslated()
-				+ " offers through " + buyer->getNameTranslated()
+			decisionLog_->detail("buying what " + vcmi180::nameOf(town)
+				+ " offers through " + vcmi180::nameOf(buyer)
 				+ " into the garrison");
 			recruitFromDwelling(town, buyer);
 			// This pass now runs every round, so a courier standing in town
@@ -12595,7 +12595,7 @@ void OmniAI::recruitInAllTowns()
 		// Leave the price of a hero alone. Troops in a garrison cannot take
 		// a mine, cannot fight for a town they are not in, and cannot be
 		// collected by a hero we can no longer afford to hire.
-		decisionLog_->detail("nobody in " + town->getNameTranslated()
+		decisionLog_->detail("nobody in " + vcmi180::nameOf(town)
 			+ ", buying into the garrison above the hero reserve");
 		recruitFromDwelling(town, town, GameConstants::HERO_GOLD_COST);
 		upgradeArmy(town);
@@ -12603,7 +12603,7 @@ void OmniAI::recruitInAllTowns()
 }
 
 void OmniAI::showMarketWindow(const IMarket * market, const CGHeroInstance * visitor,
-	QueryID queryID)
+	QuestionID queryID)
 {
 	openQueries_.fetch_add(1);
 	executeAsync("marketWindow", [this, market, visitor, queryID]
@@ -12643,7 +12643,7 @@ void OmniAI::showMarketWindow(const IMarket * market, const CGHeroInstance * vis
 					}
 					if(!sell.empty())
 					{
-						decisionLog_->line("  TRADE at " + post->getObjectName()
+						decisionLog_->line("  TRADE at " + vcmi180::textOf(post->getObjectName())
 							+ ": surplus into gold");
 						cb->trade(post->id, EMarketMode::RESOURCE_RESOURCE,
 							sell, buy, amounts, visitor);
@@ -12656,14 +12656,14 @@ void OmniAI::showMarketWindow(const IMarket * market, const CGHeroInstance * vis
 }
 
 void OmniAI::showUniversityWindow(const IMarket *market, const CGHeroInstance *visitor,
-	QueryID queryID)
+	QuestionID queryID)
 {
 	openQueries_.fetch_add(1);
 	executeAsync("universityWindow", [this, queryID]{ answerQuery(queryID, 0); });
 }
 
 void OmniAI::showTavernWindow(const CGObjectInstance * object, const CGHeroInstance * visitor,
-	QueryID queryID)
+	QuestionID queryID)
 {
 	openQueries_.fetch_add(1);
 	// Hire the first available hero when we can afford it - a second hero
@@ -12675,7 +12675,7 @@ void OmniAI::showTavernWindow(const CGObjectInstance * object, const CGHeroInsta
 	{
 		workThenAnswer("tavern", [&]
 		{
-			const CGObjectInstance * tavern = cb->getObj(tavernId, false);
+			const CGObjectInstance * tavern = cb->tryGetObj(tavernId);
 			if(tavern)
 			{
 				const auto heroes = cb->getAvailableHeroes(tavern);
@@ -12689,7 +12689,7 @@ void OmniAI::showTavernWindow(const CGObjectInstance * object, const CGHeroInsta
 				{
 					const CGHeroInstance * pick = bestHireOffer(heroes, visitorFaction, sw("MH"));
 					decisionLog_->line("  hiring a second hero at the tavern: "
-						+ pick->getNameTranslated() + " with army "
+						+ vcmi180::nameOf(pick) + " with army "
 						+ std::to_string(uint64_t(pick->getArmyStrength())));
 					cb->recruitHero(tavern, pick);
 				}
@@ -12700,7 +12700,7 @@ void OmniAI::showTavernWindow(const CGObjectInstance * object, const CGHeroInsta
 }
 
 void OmniAI::heroExchangeStarted(ObjectInstanceID hero1, ObjectInstanceID hero2,
-	QueryID queryID)
+	QuestionID queryID)
 {
 	openQueries_.fetch_add(1);
 	executeAsync("heroExchange", [this, hero1, hero2, queryID]
@@ -12909,7 +12909,7 @@ void OmniAI::handOver(const CGHeroInstance * from, const CGHeroInstance * to)
 
 	if(moved && f && t)
 		decisionLog_->line("  SUPPLY " + std::to_string(moved) + " stack(s) from "
-			+ f->getNameTranslated() + " to " + t->getNameTranslated() + ", army "
+			+ vcmi180::nameOf(f) + " to " + vcmi180::nameOf(t) + ", army "
 			+ std::to_string(armyBefore) + " -> " + std::to_string(uint64_t(t->getArmyStrength())));
 
 	// Artifacts go to the hero that fights. TRUTH, September 24th: our best
@@ -12922,8 +12922,8 @@ void OmniAI::handOver(const CGHeroInstance * from, const CGHeroInstance * to)
 		&& carriesArtifacts(f))
 	{
 		cb->bulkMoveArtifacts(f->id, t->id, false, true, true);
-		decisionLog_->line("  ARTIFACTS from " + f->getNameTranslated() + " to "
-			+ t->getNameTranslated());
+		decisionLog_->line("  ARTIFACTS from " + vcmi180::nameOf(f) + " to "
+			+ vcmi180::nameOf(t));
 		if(sw("HQ"))
 			if(const CGHeroInstance * t2 = cb->getHero(toId))
 				gearPass(t2);
@@ -12985,8 +12985,8 @@ bool OmniAI::moveOneStack(const CArmedInstance * src, const CArmedInstance * dst
 		const ObjectInstanceID srcId = src->id, dstId = dst->id;
 		if(lockArmy(armyLock))
 		{
-			src = dynamic_cast<const CArmedInstance *>(cb->getObj(srcId, false));
-			dst = dynamic_cast<const CArmedInstance *>(cb->getObj(dstId, false));
+			src = dynamic_cast<const CArmedInstance *>(cb->tryGetObj(srcId));
+			dst = dynamic_cast<const CArmedInstance *>(cb->tryGetObj(dstId));
 			if(!src || !dst || src->tempOwner != playerID || dst->tempOwner != playerID)
 				return false;
 		}
@@ -13045,7 +13045,7 @@ void OmniAI::swapGarrisonChecked(const CGTownInstance * town)
 		&& !town->getVisitingHero()->canBeMergedWith(*town))
 	{
 		if(decisionLog_)
-			decisionLog_->detail("NR: garrison swap in " + town->getNameTranslated() + " not sent (not enough free slots)");
+			decisionLog_->detail("NR: garrison swap in " + vcmi180::nameOf(town) + " not sent (not enough free slots)");
 		return;
 	}
 	cb->swapGarrisonHero(town);
@@ -13116,8 +13116,8 @@ int OmniAI::gearPass(const CGHeroInstance * hero)
 			{
 				++moves;
 				if(decisionLog_)
-					decisionLog_->line("   GEAR " + h->getNameTranslated() + " equips "
-						+ art->getType()->getNameTranslated() + " (score " + std::to_string(mine) + ")");
+					decisionLog_->line("   GEAR " + vcmi180::nameOf(h) + " equips "
+						+ vcmi180::nameOf(art->getType()) + " (score " + std::to_string(mine) + ")");
 				break;
 			}
 		}
@@ -13236,7 +13236,7 @@ std::vector<int3> OmniAI::routeSteps(const CPathsInfo * p, const CGHeroInstance 
 	if(path.nodes.back().coord != hp || !first.isTeleportAction() || first.turns != 0)
 		return steps;
 	bool onTeleport = false;
-	for(const CGObjectInstance * obj : cb->getVisitableObjs(hp, false))
+	for(const CGObjectInstance * obj : vcmi180::visitableObjects(*cb, hp))
 		if(dynamic_cast<const CGTeleport *>(obj))
 			onTeleport = true;
 	if(!onTeleport)
@@ -13373,7 +13373,7 @@ std::vector<omniai::v2::FoeInfo> OmniAI::foes()
 	std::vector<omniai::v2::FoeInfo> out;
 	if(!cb)
 		return out;
-	const int today = cb->getDate(Date::DAY);
+	const int today = cb->getCalendar().getCurrentDay();
 	for(const auto & kv : foeSeen_)
 	{
 		omniai::v2::FoeInfo f;
@@ -13438,9 +13438,9 @@ void OmniAI::townPhase(bool firstOfDay)
 		// The week's new stock is bought before the day's building on the
 		// first two days of a week (and in the first days when contact comes
 		// early); the rest of the week the building goes first.
-		const int dow = cb->getDate(Date::DAY_OF_WEEK);
+		const int dow = cb->getCalendar().getDayOfWeek();
 		// sw_CH (v2-exp-CH): not in the game's first week, where the building goes first.
-		if((dow <= 2 && (!sw("CH") || cb->getDate(Date::DAY) > 7)) || (contactSoon() && cb->getDate(Date::DAY) <= 3))
+		if((dow <= 2 && (!sw("CH") || cb->getCalendar().getCurrentDay() > 7)) || (contactSoon() && cb->getCalendar().getCurrentDay() <= 3))
 			recruitInAllTowns();
 		tradeForBlockedBuilding();
 		buildInAllTowns();

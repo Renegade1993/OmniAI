@@ -15,9 +15,7 @@
 #include "../StdInc.h"
 #include "ActionDispatcher.h"
 
-VCMI_LIB_NAMESPACE_BEGIN
 struct PackageApplied;
-VCMI_LIB_NAMESPACE_END
 
 namespace omniai
 {

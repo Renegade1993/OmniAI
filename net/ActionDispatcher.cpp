@@ -30,7 +30,7 @@ void ActionDispatcher::moveHero(const CGHeroInstance * hero,
 		return;
 	// CCallback::moveHero builds a MoveHero pack and sends it; the engine
 	// then fires requestSent which pairs this call with its requestID.
-	cb_->moveHero(hero, path, transit);
+	cb_->moveHero(hero, path, transit, EPathfindingLayer::AUTO);
 	queue_.track(uint32_t(lastRequestID_), uint16_t(ActionKind::Move), ActionKind::Move,
 		[heroId = hero->id]{
 			// Optimistic snapshot bookkeeping marks the path tiles consumed;

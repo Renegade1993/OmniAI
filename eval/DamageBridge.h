@@ -18,11 +18,9 @@
 
 #include "../StdInc.h"
 
-VCMI_LIB_NAMESPACE_BEGIN
 class JsonNode;
 class Environment;
 namespace scripting { class Context; class Pool; class Script; }
-VCMI_LIB_NAMESPACE_END
 
 namespace omniai
 {

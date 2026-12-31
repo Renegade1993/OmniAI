@@ -16,13 +16,11 @@
 #include "../memory/GenerationalHandle.h"
 #include "DifficultyMatrix.h"
 
-VCMI_LIB_NAMESPACE_BEGIN
 class CGHeroInstance;
 class CGObjectInstance;
 class CArtifactInstance;
 class CBonusSystemNode;
 class Environment;
-VCMI_LIB_NAMESPACE_END
 
 namespace omniai
 {

@@ -13,13 +13,11 @@
 
 #include "../StdInc.h"
 
-VCMI_LIB_NAMESPACE_BEGIN
 class CBonusSystemNode;
 class IBonusBearer;
 class CSelector;
 class CGHeroInstance;
 class CArtifactInstance;
-VCMI_LIB_NAMESPACE_END
 
 namespace omniai
 {

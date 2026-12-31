@@ -18,7 +18,6 @@
 #include "constants/Enumerations.h"
 #include "networkPacks/TradeItem.h"
 
-VCMI_LIB_NAMESPACE_BEGIN
 class CCallback;
 class CGHeroInstance;
 class CGTownInstance;
@@ -26,7 +25,6 @@ class CGObjectInstance;
 struct CPackForServer;
 struct PackageApplied;
 class int3; // vcmi's int3 is a class; mismatching tag changes the mangled name
-VCMI_LIB_NAMESPACE_END
 
 namespace omniai
 {

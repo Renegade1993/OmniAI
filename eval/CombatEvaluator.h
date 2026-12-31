@@ -29,10 +29,8 @@
 
 #include "../StdInc.h"
 
-VCMI_LIB_NAMESPACE_BEGIN
 class CArmedInstance;
 class CGHeroInstance;
-VCMI_LIB_NAMESPACE_END
 
 namespace omniai
 {

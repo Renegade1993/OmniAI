@@ -41,7 +41,7 @@ namespace
 	{
 		// LIBRARY is null in the standalone test executable, which has no mod
 		// handler at all. Dereferencing it there crashed the test run once.
-		if(!LIBRARY || !LIBRARY->modh)
+		if(!LIBRARY || !LIBRARY->modh.get())
 			return false;
 
 		const auto & active = LIBRARY->modh->getActiveMods();
@@ -164,7 +164,7 @@ void LearningStore::init(const IGameInfoCallback * cb)
 	{
 		const auto & mh = *cb->getMapHeader();
 		const auto sz = cb->getMapSize();
-		mapKey_ = mh.name.toString() + "|"
+		mapKey_ = mh.name.toString(LIBRARY->staticTexts()) + "|"
 			+ std::to_string(sz.x) + "x" + std::to_string(sz.y) + "x" + std::to_string(sz.z);
 	}
 	if(mapKey_.empty())

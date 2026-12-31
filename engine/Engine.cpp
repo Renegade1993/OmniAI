@@ -7,6 +7,7 @@
  */
 #include "../StdInc.h"
 #include "Engine.h"
+#include "Vcmi180.h"
 
 #include <algorithm>
 #include <cmath>
@@ -240,7 +241,7 @@ std::string Engine::reasonsJson(const Option & o, const std::vector<Target> & ta
 	auto tile = [](const int3 & p) { return "[" + std::to_string(p.x) + "," + std::to_string(p.y) + "," + std::to_string(p.z) + "]"; };
 	const Target & t = targets[o.target];
 	std::string j = "{\"day\":" + std::to_string(day_) + ",\"pass\":" + std::to_string(pass)
-		+ ",\"hero\":\"" + esc(hero->getNameTranslated()) + "\",\"main\":" + (o.hero == mainHero_ ? "true" : "false")
+		+ ",\"hero\":\"" + esc(vcmi180::nameOf(hero)) + "\",\"main\":" + (o.hero == mainHero_ ? "true" : "false")
 		+ ",\"from\":" + tile(hero->visitablePos()) + ",\"to\":" + tile(t.tile)
 		+ ",\"kind\":\"" + kindName(t.kind) + "\",\"target\":\"" + esc(t.name) + "\",\"reward\":" + fmt0(o.reward)
 		+ ",\"loss\":" + fmt0(o.loss) + ",\"days\":" + fmt2(o.days) + ",\"score\":" + fmt0(o.score) + ",\"alts\":[";
@@ -261,7 +262,7 @@ std::string Engine::reasonsJson(const Option & o, const std::vector<Target> & ta
 void Engine::makeTurn()
 {
 	CCallback & cb = host_.game();
-	day_ = cb.getDate(Date::DAY);
+	day_ = cb.getCalendar().getCurrentDay();
 	blocked_.clear();
 	stopGuards_.clear();
 	doneToday_.clear();
@@ -302,7 +303,7 @@ void Engine::makeTurn()
 					continue;
 				const CGHeroInstance * h = town->getGarrisonHero();
 				if(pass == 1)
-					host_.logLine("   V2 UNGARRISON " + h->getNameTranslated() + " steps out of " + town->getNameTranslated());
+					host_.logLine("   V2 UNGARRISON " + vcmi180::nameOf(h) + " steps out of " + vcmi180::nameOf(town));
 				host_.leaveGarrison(town);
 			}
 		}
@@ -342,13 +343,13 @@ void Engine::makeTurn()
 		if(!h)
 			continue;
 		++heroes;
-		const double lim = double(std::max(1, h->movementPointsLimit(true)));
+		const double lim = double(std::max(1, vcmi180::movementLimit(h, true)));
 		mpLeft += std::min(lim, double(h->movementPointsRemaining()));
 		mpAll += lim;
-		if(h->movementPointsRemaining() >= h->movementPointsLimit(true))
+		if(h->movementPointsRemaining() >= vcmi180::movementLimit(h, true))
 			++idle;
 		if(h->movementPointsRemaining() > 0.25 * lim)
-			left << " " << h->getNameTranslated() << ":" << fmt0(100.0 * h->movementPointsRemaining() / lim) << "%";
+			left << " " << vcmi180::nameOf(h) << ":" << fmt0(100.0 * h->movementPointsRemaining() / lim) << "%";
 	}
 	// Movement left unspent at the end of the day, the share of every hero's
 	// allowance, and which heroes stopped with more than a quarter left.
@@ -360,7 +361,7 @@ void Engine::makeTurn()
 	if(s_.on("XP"))
 	{
 		const CGHeroInstance * main = mainHero_ >= 0 ? cb.getHero(ObjectInstanceID(mainHero_)) : nullptr;
-		host_.logLine("   V2 XP d" + std::to_string(day_) + ": " + (main ? main->getNameTranslated() : std::string("-"))
+		host_.logLine("   V2 XP d" + std::to_string(day_) + ": " + (main ? vcmi180::nameOf(main) : std::string("-"))
 			+ " idle=" + std::to_string(xpIdle_) + " safe=" + std::to_string(xpSafe_)
 			+ " steps=" + std::to_string(xpSteps_)
 			+ " guard=" + (xpGuard_ ? "on" : "off"));
@@ -372,7 +373,7 @@ bool Engine::mainIdleIn(const std::vector<Option> & plan) const
 	if(mainHero_ < 0 || doneToday_.count(mainHero_))
 		return false;
 	const CGHeroInstance * main = host_.game().getHero(ObjectInstanceID(mainHero_));
-	if(!main || double(main->movementPointsRemaining()) < 0.75 * double(std::max(1, main->movementPointsLimit(true))))
+	if(!main || double(main->movementPointsRemaining()) < 0.75 * double(std::max(1, vcmi180::movementLimit(main, true))))
 		return false;
 	for(const Option & o : plan)
 		if(o.hero == mainHero_)
@@ -561,12 +562,12 @@ void Engine::pickMainHero()
 	else
 	{
 		for(const CGHeroInstance * h : cb.getHeroesInfo())
-			if(h && (!best || h->getTotalStrength() > best->getTotalStrength()))
+			if(h && (!best || vcmi180::totalStrength(h) > vcmi180::totalStrength(best)))
 				best = h;
 		// Keep the incumbent unless another hero is plainly stronger, so the role
 		// (and the army that flows to it) does not swap on one week's recruits.
 		if(current && best && best != current
-			&& double(best->getTotalStrength()) < 1.3 * double(current->getTotalStrength()))
+			&& double(vcmi180::totalStrength(best)) < 1.3 * double(vcmi180::totalStrength(current)))
 			best = current;
 	}
 	const int32_t id = best ? best->id.getNum() : -1;
@@ -574,7 +575,7 @@ void Engine::pickMainHero()
 	{
 		mainHero_ = id;
 		if(best)
-			host_.logLine("   V2 MAIN " + best->getNameTranslated() + " (army "
+			host_.logLine("   V2 MAIN " + vcmi180::nameOf(best) + " (army "
 				+ fmt0(armyOf(best)) + ", level " + std::to_string(best->level) + ")"
 				+ " cls=" + HeroClassID::encode(best->getHeroClassID().getNum())
 				+ (s_.on("MH") ? " mh=" + fmt0(heroWorth(best)) : std::string()));
@@ -598,7 +599,7 @@ std::vector<Target> Engine::proposeTargets()
 		Target t;
 		t.id = obj->id;
 		t.tile = obj->visitablePos();
-		t.name = obj->getObjectName();
+		t.name = vcmi180::textOf(obj->getObjectName());
 
 		if(const auto * hero = dynamic_cast<const CGHeroInstance *>(obj))
 		{
@@ -677,7 +678,7 @@ std::vector<Target> Engine::proposeTargets()
 			t.tile = main->visitablePos();
 			t.onlyHero = h->id.getNum();
 			t.reward = s_.gatherWorth * gain;
-			t.name = "army to " + main->getNameTranslated();
+			t.name = "army to " + vcmi180::nameOf(main);
 			out.push_back(t);
 		}
 
@@ -748,7 +749,7 @@ void Engine::proposeExplore(std::vector<Target> & out, double knownValue)
 						const int3 p(x, y, z);
 						if(!vis[y * W + x])
 							continue;
-						const TerrainTile * tile = cb.getTile(p, false);
+						const TerrainTile * tile = cb.tryGetTile(p);
 						if(!tile || tile->blocked() || tile->isWater())
 							continue;
 						bool edge = false;
@@ -805,7 +806,7 @@ void Engine::proposeExplore(std::vector<Target> & out, double knownValue)
 		t.id = obj->id;
 		t.tile = obj->visitablePos();
 		t.reward = density * double(sightArea);
-		t.name = "unseen ground through " + obj->getObjectName();
+		t.name = "unseen ground through " + vcmi180::textOf(obj->getObjectName());
 		out.push_back(t);
 	}
 }
@@ -972,7 +973,7 @@ double Engine::gateValue(const CPathsInfo * paths, const int3 & guard)
 	{
 		if(!vis[p.y * W + p.x])
 			return true;   // unseen: counted as open ground
-		const TerrainTile * t = cb.getTile(p, false);
+		const TerrainTile * t = cb.tryGetTile(p);
 		return t && !t->blocked() && !t->isWater();
 	};
 	std::vector<int3> frontier;
@@ -1054,7 +1055,7 @@ double Engine::clusterValue(const CPathsInfo * paths, const int3 & guard, const 
 	{
 		if(!vis[q.y * W + q.x])
 			return false;
-		const TerrainTile * t = cb.getTile(q, false);
+		const TerrainTile * t = cb.tryGetTile(q);
 		return t && !t->blocked() && !t->isWater();
 	};
 	auto otherGuard = [&](const int3 & q)
@@ -1069,7 +1070,7 @@ double Engine::clusterValue(const CPathsInfo * paths, const int3 & guard, const 
 	{
 		if(!vis[q.y * W + q.x])
 			return;
-		for(const CGObjectInstance * obj : cb.getVisitableObjs(q, false))
+		for(const CGObjectInstance * obj : vcmi180::visitableObjects(cb, q))
 			if(obj && obj != guardObj)
 				objects.insert(obj->id.getNum());
 	};
@@ -1111,7 +1112,7 @@ double Engine::clusterValue(const CPathsInfo * paths, const int3 & guard, const 
 	double conquest = 0.0;
 	for(int32_t id : objects)
 	{
-		const CGObjectInstance * obj = cb.getObj(ObjectInstanceID(id), false);
+		const CGObjectInstance * obj = cb.tryGetObj(ObjectInstanceID(id));
 		if(!obj || obj->ID == Obj::MONSTER || obj->ID == Obj::HERO)
 			continue;
 		if(const auto * town = dynamic_cast<const CGTownInstance *>(obj))
@@ -1174,7 +1175,7 @@ void Engine::logDanger(const CGHeroInstance * hero, const Target & t)
 		const std::vector<FoeInfo> one{f};
 		const double adj = f.strength * mod(f.attack - ourD) / mod(ourA - f.defence);
 		std::ostringstream o;
-		o << "   V2 DL d" << day_ << " " << hero->getNameTranslated() << " end=" << end.toString() << " army=" << fmt0(ours)
+		o << "   V2 DL d" << day_ << " " << vcmi180::nameOf(hero) << " end=" << end.toString() << " army=" << fmt0(ours)
 		  << " " << ourA << "/" << ourD << " job=" << kindName(t.kind) << " target=" << t.tile.toString()
 		  << " | foe " << f.id << " at " << f.pos.toString() << (f.pos.z == end.z ? " same" : " other")
 		  << " age=" << f.ageDays << " reach=" << reach << " dist=" << dist << " raw=" << fmt0(f.strength)
@@ -1254,7 +1255,7 @@ bool Engine::scoreOne(const CGHeroInstance * hero, const CPathsInfo * paths, con
 		for(const CGPathNode * n = node; n; n = n->theNodeBefore)
 			if(stopGuards_.count({hero->id.getNum(), hero->convertToVisitablePos(n->coord)}))
 				return false;
-	const double maxMp = double(std::max(1, hero->movementPointsLimit(true)));
+	const double maxMp = double(std::max(1, vcmi180::movementLimit(hero, true)));
 	const double days = double(node->turns)
 		+ std::clamp(1.0 - double(node->moveRemains) / maxMp, 0.0, 1.0);
 	if(days > s_.horizonDays)
@@ -1274,7 +1275,7 @@ bool Engine::scoreOne(const CGHeroInstance * hero, const CPathsInfo * paths, con
 	};
 
 	CCallback & cb = host_.game();
-	const CGObjectInstance * obj = t.id.hasValue() ? cb.getObj(t.id, false) : nullptr;
+	const CGObjectInstance * obj = t.id.hasValue() ? cb.tryGetObj(t.id) : nullptr;
 	switch(t.kind)
 	{
 		case Target::Kind::Visit:
@@ -1312,8 +1313,8 @@ bool Engine::scoreOne(const CGHeroInstance * hero, const CPathsInfo * paths, con
 				}
 				hdAdmitted_[{hero->id.getNum(), guard->id.getNum()}] = t.tile;   // the mine this admission is for
 				if(hdLogged_.insert({day_, t.tile}).second)
-					host_.logLine("   V2 HD d" + std::to_string(day_) + " " + hero->getNameTranslated() + " may fight the guard of "
-						+ obj->getObjectName() + " at (" + std::to_string(t.tile.x) + " " + std::to_string(t.tile.y) + " "
+					host_.logLine("   V2 HD d" + std::to_string(day_) + " " + vcmi180::nameOf(hero) + " may fight the guard of "
+						+ vcmi180::textOf(obj->getObjectName()) + " at (" + std::to_string(t.tile.x) + " " + std::to_string(t.tile.y) + " "
 						+ std::to_string(t.tile.z) + "): kept " + std::to_string(int(e.kept * 100)) + "%, worth "
 						+ std::to_string(int(reward)) + ", loss " + std::to_string(int((1.0 - e.kept) * army)));
 			}
@@ -1469,7 +1470,7 @@ bool Engine::scoreOne(const CGHeroInstance * hero, const CPathsInfo * paths, con
 		|| t.kind == Target::Kind::Explore) && carriesForMain(hero, paths))
 	{
 		if(loadedLogged_.insert({hero->id.getNum(), day_}).second)
-			host_.logLine("   V2 LOADED " + hero->getNameTranslated() + " (" + fmt0(army)
+			host_.logLine("   V2 LOADED " + vcmi180::nameOf(hero) + " (" + fmt0(army)
 				+ ") goes to the main hero before it fights " + t.name);
 		return false;
 	}
@@ -1523,7 +1524,7 @@ std::vector<Option> Engine::scoreOptions(const std::vector<Target> & targets)
 				{
 					bestGate = g;
 					bestTile = t.tile;
-					const auto * armed = dynamic_cast<const CArmedInstance *>(cb.getObj(t.id, false));
+					const auto * armed = dynamic_cast<const CArmedInstance *>(cb.tryGetObj(t.id));
 					bestKept = armed ? host_.estimate(mh, armed).kept : 0.0;
 				}
 			}
@@ -1547,7 +1548,7 @@ std::vector<Option> Engine::scoreOptions(const std::vector<Target> & targets)
 				continue;
 			for(const ObjectInstanceID & exit : cb.getTeleportChannelExits(port->channel, host_.me()))
 				if(exit != obj->id)
-					if(const CGObjectInstance * out = cb.getObj(exit, false))
+					if(const CGObjectInstance * out = cb.tryGetObj(exit))
 						if(out->visitablePos().z != obj->visitablePos().z)
 							xlPassages_.emplace_back(obj->visitablePos(), out->visitablePos());
 		}
@@ -1571,11 +1572,11 @@ std::vector<Option> Engine::scoreOptions(const std::vector<Target> & targets)
 	if(mainHero_ >= 0 && !doneToday_.count(mainHero_))
 		if(const CGHeroInstance * main = cb.getHero(ObjectInstanceID(mainHero_)))
 			for(const TownThreat & threat : threats)
-				if(const auto * town = dynamic_cast<const CGTownInstance *>(cb.getObj(ObjectInstanceID(threat.townId), false)))
+				if(const auto * town = dynamic_cast<const CGTownInstance *>(cb.tryGetObj(ObjectInstanceID(threat.townId))))
 					if(town->visitablePos() == main->visitablePos())
 					{
 						doneToday_.insert(mainHero_);
-						host_.logLine("   V2 HOLD " + main->getNameTranslated() + " stays in " + town->getNameTranslated()
+						host_.logLine("   V2 HOLD " + vcmi180::nameOf(main) + " stays in " + vcmi180::nameOf(town)
 							+ " (threat " + fmt0(threat.threat) + ")");
 					}
 	// Once a day, the main hero's view of the monsters in reach: what each
@@ -1595,7 +1596,7 @@ std::vector<Option> Engine::scoreOptions(const std::vector<Target> & targets)
 			const CGPathNode * node = shared->getPathInfo(t.tile);
 			if(!node || !node->reachable() || node->turns > 2)
 				continue;
-			const auto * armed = dynamic_cast<const CArmedInstance *>(cb.getObj(t.id, false));
+			const auto * armed = dynamic_cast<const CArmedInstance *>(cb.tryGetObj(t.id));
 			if(!armed)
 				continue;
 			const FightEstimate e = host_.estimate(main, armed);
@@ -1612,7 +1613,7 @@ std::vector<Option> Engine::scoreOptions(const std::vector<Target> & targets)
 			++n;
 		}
 		if(n)
-			host_.logLine("   V2 MONSTERS d" + std::to_string(day_) + " " + main->getNameTranslated()
+			host_.logLine("   V2 MONSTERS d" + std::to_string(day_) + " " + vcmi180::nameOf(main)
 				+ " (" + fmt0(armyOf(main)) + "):" + o.str());
 	}
 	int evDropped = 0, evByStop = 0;
@@ -1678,7 +1679,7 @@ std::vector<Option> Engine::scoreOptions(const std::vector<Target> & targets)
 			const Target & t = targets[o.target];
 			if(t.kind != Target::Kind::Explore || !paysToday.count(o.hero) || t.id.hasValue())
 				return false;
-			const TerrainTile * tile = cb.getTile(t.tile, false);
+			const TerrainTile * tile = cb.tryGetTile(t.tile);
 			return !(tile && tile->hasRoad());
 		}), options.end());
 	}
@@ -1717,7 +1718,7 @@ std::vector<Option> Engine::scoreOptions(const std::vector<Target> & targets)
 				if(!node || !node->reachable())
 					continue;
 				const double d = double(node->turns) + std::clamp(1.0 - double(node->moveRemains)
-					/ double(std::max(1, hero->movementPointsLimit(true))), 0.0, 1.0);
+					/ double(std::max(1, vcmi180::movementLimit(hero, true))), 0.0, 1.0);
 				if(d < bestDays)
 				{
 					bestDays = d;
@@ -1781,7 +1782,7 @@ std::vector<Option> Engine::scoreOptions(const std::vector<Target> & targets)
 		{
 			if(recallStands && threat.townId != recallTown_)
 				continue;
-			const auto * town = dynamic_cast<const CGTownInstance *>(cb.getObj(ObjectInstanceID(threat.townId), false));
+			const auto * town = dynamic_cast<const CGTownInstance *>(cb.tryGetObj(ObjectInstanceID(threat.townId)));
 			if(!town)
 				continue;
 			for(size_t i = 0; i < targets.size(); ++i)
@@ -1858,7 +1859,7 @@ void Engine::settlePaid()
 				keep.push_back(p);
 			continue;
 		}
-		if(!cb.getObj(ObjectInstanceID(p.id), false))
+		if(!cb.tryGetObj(ObjectInstanceID(p.id)))
 		{
 			// Two heroes can walk to one chest while its dialog is open; it is
 			// paid once.
@@ -1915,7 +1916,7 @@ bool Engine::execute(const std::vector<Option> & plan, const std::vector<Target>
 								+ " d=" + fmt2(was.days) + ")";
 						break;
 					}
-				host_.logLine("   V2 SWITCH " + hero->getNameTranslated() + " from " + lt->second.toString()
+				host_.logLine("   V2 SWITCH " + vcmi180::nameOf(hero) + " from " + lt->second.toString()
 					+ " to " + t.tile.toString() + ": " + why);
 			}
 		}
@@ -1957,8 +1958,8 @@ bool Engine::execute(const std::vector<Option> & plan, const std::vector<Target>
 				if(adm != hdAdmitted_.end() && adm->second == t.tile)
 					continue;
 			}
-			host_.logLine("   V2 STOP " + hero->getNameTranslated() + " short of " + tile.toString()
-				+ ": guard " + foe->getObjectName() + " (" + fmt0(double(foe->getArmyStrength()))
+			host_.logLine("   V2 STOP " + vcmi180::nameOf(hero) + " short of " + tile.toString()
+				+ ": guard " + vcmi180::textOf(foe->getObjectName()) + " (" + fmt0(double(foe->getArmyStrength()))
 				+ ") at step " + std::to_string(i + 1) + " of " + std::to_string(steps.size()));
 			stopGuards_.insert({o.hero, tile});
 			const bool ownFirst = s_.on("CF") && hero->convertToVisitablePos(steps.front()) == hero->visitablePos();
@@ -1977,7 +1978,7 @@ bool Engine::execute(const std::vector<Option> & plan, const std::vector<Target>
 		// sw_CG: a one-shot pickup walked to is paid once it is seen gone.
 		bool oneShot = false;
 		if(s_.on("CG") && t.kind == Target::Kind::Visit)
-			if(const CGObjectInstance * tobj = cb.getObj(t.id, false))
+			if(const CGObjectInstance * tobj = cb.tryGetObj(t.id))
 				switch(tobj->ID.toEnum())
 				{
 					case Obj::RESOURCE: case Obj::TREASURE_CHEST: case Obj::CAMPFIRE: case Obj::ARTIFACT:
@@ -1995,7 +1996,7 @@ bool Engine::execute(const std::vector<Option> & plan, const std::vector<Target>
 			const CGHeroInstance * m = cb.getHero(t.id);
 			return m ? armyOf(m) - mainBefore : 0.0;
 		};
-		host_.logLine("   V2 p" + std::to_string(pass) + " " + hero->getNameTranslated()
+		host_.logLine("   V2 p" + std::to_string(pass) + " " + vcmi180::nameOf(hero)
 			+ (o.hero == mainHero_ ? "*" : "") + " " + kindName(t.kind) + " " + t.name
 			+ " at " + t.tile.toString() + " r=" + fmt0(o.reward) + " loss=" + fmt0(o.loss)
 			+ " d=" + fmt2(o.days) + " s=" + fmt0(o.score) + " steps=" + std::to_string(steps.size()));
@@ -2026,7 +2027,7 @@ bool Engine::execute(const std::vector<Option> & plan, const std::vector<Target>
 			// (V2M1L map 03: one hero sent 40 walks a day for a week, none taken).
 			blocked_.insert({o.hero, t.tile});
 			const int n = ++noMoves_[o.hero];
-			host_.logLine("   V2 NOMOVE " + hero->getNameTranslated() + " at " + before.toString()
+			host_.logLine("   V2 NOMOVE " + vcmi180::nameOf(hero) + " at " + before.toString()
 				+ " mp " + std::to_string(mpBefore) + " first step " + hero->convertToVisitablePos(steps.front()).toString()
 				+ " queries " + std::to_string(host_.openQueryCount()) + " (" + std::to_string(n) + " today)");
 			if(n >= 3)
@@ -2046,10 +2047,10 @@ bool Engine::execute(const std::vector<Option> & plan, const std::vector<Target>
 		if(oneShot && hero->visitablePos().z == t.tile.z && chebyshev(hero->visitablePos(), t.tile) <= 1)
 			pendingPaid_.push_back({t.id.getNum(), t.tile, std::max(0.0, o.reward), day_});
 		if(hero->visitablePos() == t.tile && t.kind == Target::Kind::OwnTown && o.hero != mainHero_ && o.reward > 0.0)
-			if(const auto * town = dynamic_cast<const CGTownInstance *>(cb.getObj(t.id, false)))
+			if(const auto * town = dynamic_cast<const CGTownInstance *>(cb.tryGetObj(t.id)))
 			{
-				host_.logLine("   V2 COURIER " + hero->getNameTranslated() + " takes the garrison of "
-					+ town->getNameTranslated() + " (" + fmt0(double(town->getArmyStrength())) + ")");
+				host_.logLine("   V2 COURIER " + vcmi180::nameOf(hero) + " takes the garrison of "
+					+ vcmi180::nameOf(town) + " (" + fmt0(double(town->getArmyStrength())) + ")");
 				host_.takeGarrison(town, hero);
 			}
 
@@ -2080,18 +2081,18 @@ bool Engine::execute(const std::vector<Option> & plan, const std::vector<Target>
 					exchanged = true;
 				}
 				if(hero && (bs ? mainGained() >= 1.0 : armyOf(hero) <= 0.9 * armyBefore))
-					host_.logLine("   V2 GATHER " + hero->getNameTranslated() + " handed "
-						+ fmt0(bs ? mainGained() : armyBefore - armyOf(hero)) + " of " + fmt0(armyBefore) + " to " + main->getNameTranslated());
+					host_.logLine("   V2 GATHER " + vcmi180::nameOf(hero) + " handed "
+						+ fmt0(bs ? mainGained() : armyBefore - armyOf(hero)) + " of " + fmt0(armyBefore) + " to " + vcmi180::nameOf(main));
 				else if(hero && exchanged)
 				{
-					host_.logLine("   V2 GATHER refused: " + hero->getNameTranslated() + " still carries "
+					host_.logLine("   V2 GATHER refused: " + vcmi180::nameOf(hero) + " still carries "
 						+ fmt0(armyOf(hero)) + (bs ? " after the exchange, no gather until tomorrow"
 							: " after the exchange, no gather for three days"));
 					gatherFailed_[o.hero] = day_;
 				}
 				else if(hero)
-					host_.logLine("   V2 GATHER waits: " + hero->getNameTranslated() + " beside "
-						+ main->getNameTranslated() + " with no movement left");
+					host_.logLine("   V2 GATHER waits: " + vcmi180::nameOf(hero) + " beside "
+						+ vcmi180::nameOf(main) + " with no movement left");
 			}
 		}
 	}

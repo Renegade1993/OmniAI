@@ -12,7 +12,6 @@
 // in-tree and standalone mode, so "Global.h" resolves either way.
 #include "Global.h"
 
-VCMI_LIB_USING_NAMESPACE
 
 #include <tbb/task_arena.h>
 #include <tbb/parallel_for.h>
