@@ -887,7 +887,7 @@ double Engine::visitValue(const CGObjectInstance * obj, const CGHeroInstance * h
 	if(const auto * rw = dynamic_cast<const Rewardable::Interface *>(obj))
 	{
 		double extra = 0.0;
-		for(ui32 index : rw->getAvailableRewards(hero, Rewardable::EEventType::EVENT_FIRST_VISIT))
+		for(ui32 index : vcmi180::availableRewards(*rw, hero, Rewardable::EEventType::EVENT_FIRST_VISIT))
 		{
 			if(index >= rw->configuration.info.size())
 				continue;

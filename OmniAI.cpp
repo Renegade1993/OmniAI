@@ -8664,7 +8664,7 @@ double OmniAI::worthOf(const CGObjectInstance * obj, const CGHeroInstance * hero
 	if(const auto * rw = dynamic_cast<const Rewardable::Interface *>(obj))
 	{
 		double best = 0.0;
-		for(ui32 index : rw->getAvailableRewards(hero, Rewardable::EEventType::EVENT_FIRST_VISIT))
+		for(ui32 index : vcmi180::availableRewards(*rw, hero, Rewardable::EEventType::EVENT_FIRST_VISIT))
 		{
 			if(index >= rw->configuration.info.size())
 				continue;
@@ -8938,7 +8938,7 @@ bool OmniAI::scoringPassMove(const CGHeroInstance * hero, double minScoreToTake)
 		if(const auto * rw = dynamic_cast<const Rewardable::Interface *>(obj))
 		{
 			double best = 0.0;
-			for(ui32 index : rw->getAvailableRewards(hero, Rewardable::EEventType::EVENT_FIRST_VISIT))
+			for(ui32 index : vcmi180::availableRewards(*rw, hero, Rewardable::EEventType::EVENT_FIRST_VISIT))
 			{
 				if(index >= rw->configuration.info.size())
 					continue;

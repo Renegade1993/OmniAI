@@ -12,6 +12,8 @@
 #include "callback/Calendar.h"
 #include "mapObjects/CGHeroInstance.h"
 #include "pathfinder/TurnInfo.h"
+#include "rewardable/Configuration.h"
+#include "rewardable/Interface.h"
 #include "texts/CGeneralTextHandler.h"
 #include "texts/ITranslator.h"
 #include "texts/MetaString.h"
@@ -54,6 +56,16 @@ namespace vcmi180
 	inline int movementLimit(const CGHeroInstance * hero, bool onLand)
 	{
 		return hero->getTurnInfo(0)->getMaxMovePoints(onLand ? EPathfindingLayer::LAND : EPathfindingLayer::SAIL);
+	}
+
+	/// Rewardable::Interface::getAvailableRewards, which the engine library does not export any more
+	inline std::vector<ui32> availableRewards(const Rewardable::Interface & object, const CGHeroInstance * hero, Rewardable::EEventType event)
+	{
+		std::vector<ui32> ret;
+		for(size_t i = 0; i < object.configuration.info.size(); ++i)
+			if(event == object.configuration.info[i].visitType && (!hero || object.configuration.info[i].limiter.heroAllowed(hero)))
+				ret.push_back(static_cast<ui32>(i));
+		return ret;
 	}
 
 	/// these two throw for a tile in the fog since 1.8.0, and answered with nothing before
