@@ -94,6 +94,12 @@ if(NOT VCMI_IN_TREE)
 	endif()
 endif()
 
+# Players get the Visual C++ runtime that comes with the game, which can be older than this compiler. Since toolset 14.40 a std::mutex
+# is set up at compile time in a way that a runtime before 14.40 crashes on at the first lock; this keeps the old way, in every file.
+if(MSVC)
+	add_compile_definitions(_DISABLE_CONSTEXPR_MUTEX_CONSTRUCTOR)
+endif()
+
 set(omniAI_SRCS
 	main.cpp
 	StdInc.cpp
