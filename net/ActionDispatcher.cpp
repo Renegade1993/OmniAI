@@ -10,6 +10,9 @@
 #include "callback/CCallback.h"
 #include "mapObjects/CGHeroInstance.h"
 #include "mapObjects/CGTownInstance.h"
+#include "pathfinder/TurnInfo.h"
+#include "mapping/TerrainTile.h"
+#include "mapObjects/MiscObjects.h"
 #include "networkPacks/PacksForClient.h"
 #include "networkPacks/PacksForServer.h"
 
@@ -30,7 +33,45 @@ void ActionDispatcher::moveHero(const CGHeroInstance * hero,
 		return;
 	// CCallback::moveHero builds a MoveHero pack and sends it; the engine
 	// then fires requestSent which pairs this call with its requestID.
-	cb_->moveHero(hero, path, transit, EPathfindingLayer::AUTO);
+	// Since VCMI 1.8.0 the server wants the layer a step goes to (land, or the boat's), and one request has one layer: the path goes
+	// out in pieces, the next one only when the hero stands at the end of the last.
+	const auto layerOf = [&](const int3 & step)
+	{
+		const int3 at = hero->convertToVisitablePos(step);
+		const TerrainTile * tile = cb_->tryGetTile(at);
+		if(!tile || !tile->isWater())
+			return tile && tile->blocked() && !tile->visitable() ? EPathfindingLayer(EPathfindingLayer::AIR) : EPathfindingLayer(EPathfindingLayer::LAND);
+		if(hero->inBoat())
+			return hero->getBoat()->layer;
+		for(const auto & id : tile->visitableObjects)
+			if(const auto * boat = dynamic_cast<const CGBoat *>(cb_->tryGetObj(id)))
+				return boat->layer;
+		// no boat: over the water by a spell or an artifact, else a sea step of a path that began with a boat
+		const auto turn = hero->getTurnInfo(0);
+		if(turn->hasWaterWalking())
+			return EPathfindingLayer(EPathfindingLayer::WATER);
+		return EPathfindingLayer(turn->hasFlyingMovement() ? EPathfindingLayer::AIR : EPathfindingLayer::SAIL);
+	};
+	for(size_t from = 0; from < path.size();)
+	{
+		const EPathfindingLayer layer = layerOf(path[from]);
+		size_t to = from + 1;
+		while(to < path.size() && layerOf(path[to]) == layer)
+			++to;
+		const std::vector<int3> piece(path.begin() + from, path.begin() + to);
+		const ObjectInstanceID id = hero->id;
+		cb_->moveHero(hero, piece, transit, layer);
+		from = to;
+		if(from < path.size())
+		{
+			// the hero may be gone after a fight, or have stopped at something it met
+			hero = cb_->getHero(id);
+			if(!hero || hero->tempOwner != cb_->getPlayerID() || hero->pos != piece.back())
+				break;
+		}
+	}
+	if(!hero)
+		return;
 	queue_.track(uint32_t(lastRequestID_), uint16_t(ActionKind::Move), ActionKind::Move,
 		[heroId = hero->id]{
 			// Optimistic snapshot bookkeeping marks the path tiles consumed;
