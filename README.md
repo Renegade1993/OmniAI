@@ -8,13 +8,14 @@ It weighs every object on the map against the guard in front of it before sendin
 its optional Learning add-on it remembers between games what things turned out to be worth.
 
 OmniAI is still much weaker than the game's standard computer opponent and loses most games against
-it. The current download is version 0.2.4, a mod for Dead Man's Boots beta 19.12 or newer: install it
-from the launcher's mod list. Its source is on the `v0.2.4` tag.
+it. The current download is version 0.2.5, a mod for the Dead Man's Boots built on VCMI 1.8.0: install
+it from the launcher's mod list. Its source is on the `v0.2.5` tag. For beta 19.12 to 19.15 it is
+version 0.2.4.
 
 ## Known problems and in construction
 
 Built is approximate: how much of the feature exists and has been seen working in a real game. The
-table describes OmniAI as it plays in testing now; the 0.2.4 download plays like 0.2.3 from November
+table describes OmniAI as it plays in testing now; the 0.2.5 download plays like 0.2.3 from November
 27th, with faults mended.
 
 | Feature | Status | Built |
@@ -44,10 +45,10 @@ stronger.
 
 ## Building
 
-Inside a VCMI 1.7.5 source tree, place this repository at `AI/OmniAI` and add it to
+Inside a VCMI 1.8.0 source tree, place this repository at `AI/OmniAI` and add it to
 `AI/CMakeLists.txt` (`add_subdirectory(OmniAI)`); it builds with the engine and needs nothing else.
 
-On its own, against a released VCMI 1.7.5 on Windows:
+On its own, against a released VCMI 1.8.0 on Windows:
 
 - the VCMI source for its headers, at `../vendor/vcmi` or wherever `-DVCMI_ROOT` points;
 - an import library for the released `VCMI_lib.dll` in `../resources`, made once by
@@ -61,8 +62,8 @@ The unit tests build as `omniai_tests` in the same tree; `run_tests.ps1` runs th
 
 ## Installing into stock VCMI
 
-OmniAI needs a VCMI 1.7.5 install, and the installer from the Releases page adds it to the VCMI you
-already have.
+The installer of version 0.1.0 needs a VCMI 1.7.5 install and adds OmniAI to it. VCMI 1.8.0 itself no
+longer loads computer players from outside; Dead Man's Boots does.
 
 Version 0.1.0 carries a ready installer for stock VCMI (later versions are mods for Dead Man's Boots):
 download `OmniAI-0.1.0-installer.zip` from
